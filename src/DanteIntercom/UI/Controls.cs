@@ -86,7 +86,10 @@ public sealed class ChannelStrip : Control
 {
     public int Index { get; }
     public string ChannelName { get; set; } = "";
-    public string DvsText { get; set; } = "";
+    public string KindText { get; set; } = "";
+    public string IncomingText { get; set; } = "";
+    public bool ShowListen { get; set; } = true;
+    public bool Offline { get; set; }
     public string HotkeyText { get; set; } = "";
     public bool Talking { get; set; }
     public bool Latched { get; set; }
@@ -96,7 +99,7 @@ public sealed class ChannelStrip : Control
     public float Level { get; set; }
     public float Volume { get; set; } = 1f;
 
-    public event Action<int> TalkDown, TalkUp, ListenClick, RenameRequest;
+    public event Action<int> TalkDown, TalkUp, ListenClick;
     public event Action<int, float> VolumeChanged;
 
     private RectangleF _hdr, _talk, _listen, _slider;
@@ -152,13 +155,16 @@ public sealed class ChannelStrip : Control
         var nameR = new RectangleF(_hdr.X + 8, _hdr.Y + 3, _hdr.Width - 16, 24);
         Theme.Left(g, $"{Index + 1}  {ChannelName}", _fName, hdrText, nameR);
         var subR = new RectangleF(_hdr.X + 8, _hdr.Y + 26, _hdr.Width - 16, 14);
-        Theme.Left(g, Incoming ? "ГОВОРИТ" : DvsText, _fSmall, hdrDim, subR);
+        string sub = Incoming ? (string.IsNullOrEmpty(IncomingText) ? "ГОВОРИТ" : "ГОВОРИТ: " + IncomingText)
+                   : Offline ? KindText + " · не в сети" : KindText;
+        var hk = TextRenderer.MeasureText(HotkeyText, _fSmall).Width;
+        Theme.Left(g, sub, _fSmall, hdrDim, new RectangleF(subR.X, subR.Y, Math.Max(10, subR.Width - hk - 6), subR.Height));
         Theme.Right(g, HotkeyText, _fSmall, hdrDim, subR);
         var meterR = new RectangleF(_hdr.X + 6, _hdr.Bottom - 7, _hdr.Width - 12, 4);
         Theme.DrawMeter(g, meterR, Level);
 
         // --- Кнопка разговора ---
-        Color tc = Talking ? Theme.Talk : Theme.TalkDark;
+        Color tc = Talking ? Theme.Talk : Offline ? Color.FromArgb(55, 40, 40) : Theme.TalkDark;
         Theme.FillRound(g, tc, _talk, 8);
         if (Latched) Theme.StrokeRound(g, Color.White, 2.5f, RectangleF.Inflate(_talk, -3, -3), 6);
         var tMain = new RectangleF(_talk.X, _talk.Y + _talk.Height / 2 - 18, _talk.Width, 26);
@@ -168,15 +174,23 @@ public sealed class ChannelStrip : Control
             Talking ? Color.White : Color.FromArgb(170, 120, 120), tSub);
 
         // --- Кнопка прослушивания ---
-        Theme.FillRound(g, Listening ? Theme.Listen : Theme.ListenDark, _listen, 6);
-        Theme.Center(g, Listening ? "СЛУШАЮ" : "НЕ СЛУШАЮ", _fSmall,
-            Listening ? Color.White : Color.FromArgb(140, 170, 150), _listen);
+        if (ShowListen)
+        {
+            Theme.FillRound(g, Listening ? Theme.Listen : Theme.ListenDark, _listen, 6);
+            Theme.Center(g, Listening ? "СЛУШАЮ" : "НЕ СЛУШАЮ", _fSmall,
+                Listening ? Color.White : Color.FromArgb(140, 170, 150), _listen);
+        }
+        else
+        {
+            Theme.StrokeRound(g, Theme.Border, 1f, _listen, 6);
+            Theme.Center(g, "вызовы слышно всегда", _fSmall, Theme.TextDim, _listen);
+        }
 
         // --- Громкость ---
         var track = new RectangleF(_slider.X, _slider.Y + 15, _slider.Width, 6);
         Theme.FillRound(g, Color.FromArgb(18, 18, 20), track, 3);
         float pos = Math.Clamp(Volume / 2f, 0, 1);
-        Theme.FillRound(g, Listening ? Theme.Listen : Theme.Border, new RectangleF(track.X, track.Y, track.Width * pos, track.Height), 3);
+        Theme.FillRound(g, Listening || !ShowListen ? Theme.Listen : Theme.Border, new RectangleF(track.X, track.Y, track.Width * pos, track.Height), 3);
         float tx = track.X + track.Width * pos;
         using (var b = new SolidBrush(Theme.Text)) g.FillEllipse(b, tx - 6, track.Y - 4, 12, 12);
         Theme.Left(g, "Громкость", _fSmall, Theme.TextDim, new RectangleF(_slider.X, _slider.Y - 1, _slider.Width, 14));
@@ -196,7 +210,7 @@ public sealed class ChannelStrip : Control
         if (e.Button != MouseButtons.Left) return;
         Layout2();
         if (_talk.Contains(e.Location)) { _talkMouse = true; Capture = true; TalkDown?.Invoke(Index); }
-        else if (_listen.Contains(e.Location)) ListenClick?.Invoke(Index);
+        else if (_listen.Contains(e.Location)) { if (ShowListen) ListenClick?.Invoke(Index); }
         else if (_slider.Contains(e.Location)) { _dragSlider = true; Capture = true; SetVolFromX(e.X); }
     }
 
@@ -224,8 +238,7 @@ public sealed class ChannelStrip : Control
     {
         base.OnMouseDoubleClick(e);
         Layout2();
-        if (_hdr.Contains(e.Location)) RenameRequest?.Invoke(Index);
-        else if (_slider.Contains(e.Location)) { Volume = 1f; VolumeChanged?.Invoke(Index, Volume); Invalidate(); }
+        if (_slider.Contains(e.Location)) { Volume = 1f; VolumeChanged?.Invoke(Index, Volume); Invalidate(); }
     }
 
     protected override void OnMouseWheel(MouseEventArgs e)

@@ -69,6 +69,7 @@ public sealed class HotkeyRouter
 {
     private readonly GlobalInputHook _hook;
     private readonly Func<AppSettings> _settings;
+    private readonly Func<IReadOnlyList<Hotkey>> _keys;
     private readonly Dictionary<int, List<(HotkeyAction action, int index)>> _held = new();
 
     public event Action<HotkeyAction, int, bool> ActionEvent;
@@ -79,10 +80,11 @@ public sealed class HotkeyRouter
     private readonly HashSet<int> _captureModsSeen = new();
     public bool Capturing => _captureCallback != null;
 
-    public HotkeyRouter(GlobalInputHook hook, Func<AppSettings> settings)
+    public HotkeyRouter(GlobalInputHook hook, Func<AppSettings> settings, Func<IReadOnlyList<Hotkey>> keys)
     {
         _hook = hook;
         _settings = settings;
+        _keys = keys;
         _hook.KeyEvent += OnKey;
         _hook.KeyRepeatEaten = vk => _settings().SuppressHotkeys && _held.ContainsKey(vk);
     }
@@ -96,6 +98,9 @@ public sealed class HotkeyRouter
     }
 
     public void CancelCapture() => _captureCallback = null;
+
+    /// <summary>Сбросить удерживаемые клавиши (при смене набора клавиш).</summary>
+    public void ResetHeld() => _held.Clear();
 
     private void FinishCapture(Hotkey hk)
     {
@@ -114,8 +119,9 @@ public sealed class HotkeyRouter
         {
             var mods = _hook.CurrentMods & ~Hotkey.ModOf(vk);
             var list = new List<(HotkeyAction, int)>();
-            for (int i = 0; i < AppSettings.ChannelCount; i++)
-                if (Match(s.Channels[i].Hotkey, vk, mods)) list.Add((HotkeyAction.Talk, i));
+            var keys = _keys() ?? Array.Empty<Hotkey>();
+            for (int i = 0; i < keys.Count; i++)
+                if (Match(keys[i], vk, mods)) list.Add((HotkeyAction.Talk, i));
             if (Match(s.ReplyHotkey, vk, mods)) list.Add((HotkeyAction.Reply, -1));
             if (Match(s.ClearAllHotkey, vk, mods)) list.Add((HotkeyAction.ClearAll, -1));
             if (list.Count == 0) return false;

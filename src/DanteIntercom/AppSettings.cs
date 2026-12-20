@@ -13,35 +13,30 @@ public enum PttMode
     Latch = 2,
 }
 
-public sealed class ChannelSettings
-{
-    public string Name { get; set; } = "";
-    public bool Listen { get; set; } = true;
-    /// <summary>Громкость прослушивания 0..2 (1 = 0 dB).</summary>
-    public float Volume { get; set; } = 1f;
-    public Hotkey Hotkey { get; set; } = Hotkey.None;
-}
-
 public sealed class AppSettings
 {
-    public const int ChannelCount = 10;
+    // --- Режим запуска: "" (спросить), "panel", "matrix" ---
+    public string Mode { get; set; } = "";
 
-    // --- Аудио ---
-    public string AsioDriver { get; set; } = "";
-    public int SampleRate { get; set; } = 48000;
-    /// <summary>Первый входной канал DVS (1-based). По умолчанию 11 → каналы 11..20.</summary>
-    public int FirstInputChannel { get; set; } = 11;
-    /// <summary>Первый выходной канал DVS (1-based). По умолчанию 11 → каналы 11..20.</summary>
-    public int FirstOutputChannel { get; set; } = 11;
+    // --- Подключение панели ---
+    /// <summary>Адрес матрицы (host[:port]). Пусто — автопоиск в сети.</summary>
+    public string ServerAddress { get; set; } = "";
+    public int ServerPort { get; set; } = Protocol.Net.DefaultPort;
+    public string ClientName { get; set; } = Environment.MachineName;
+    public string LastRoleId { get; set; } = "";
+
+    // --- Аудио панели ---
     public string MicDeviceId { get; set; } = "";
     public string HeadphonesDeviceId { get; set; } = "";
-    /// <summary>Целевой буфер синхронизации между ASIO и устройствами Windows, мс.</summary>
-    public int BufferMs { get; set; } = 30;
+    /// <summary>Джиттер-буфер приёма, мс.</summary>
+    public int BufferMs { get; set; } = 40;
     public float MicGainDb { get; set; } = 0f;
     public float MasterVolume { get; set; } = 1f;
 
-    // --- Каналы ---
-    public List<ChannelSettings> Channels { get; set; } = new();
+    // --- Клавиши (ключ — "roleId|targetId") ---
+    public Dictionary<string, Hotkey> KeyHotkeys { get; set; } = new();
+    public Dictionary<string, float> KeyVolumes { get; set; } = new();
+    public Dictionary<string, bool> KeyListen { get; set; } = new();
     public Hotkey ReplyHotkey { get; set; } = Hotkey.None;
     public Hotkey ClearAllHotkey { get; set; } = Hotkey.None;
 
@@ -49,10 +44,6 @@ public sealed class AppSettings
     public PttMode PttMode { get; set; } = PttMode.Auto;
     public int TapThresholdMs { get; set; } = 300;
     public bool SuppressHotkeys { get; set; } = false;
-
-    // --- Индикация ---
-    public float ActivityThresholdDb { get; set; } = -45f;
-    public int ActivityHoldMs { get; set; } = 700;
 
     // --- Окно ---
     public bool AlwaysOnTop { get; set; } = false;
@@ -65,6 +56,8 @@ public sealed class AppSettings
     public bool CheckUpdates { get; set; } = true;
     /// <summary>Необязательный токен GitHub (нужен только если репозиторий приватный).</summary>
     public string GitHubToken { get; set; } = "";
+
+    public static string KeyId(string roleId, string target) => roleId + "|" + target;
 
     [JsonIgnore]
     public static string Folder => Path.Combine(
@@ -110,27 +103,19 @@ public sealed class AppSettings
 
     public void Normalize()
     {
-        Channels ??= new List<ChannelSettings>();
-        while (Channels.Count < ChannelCount) Channels.Add(new ChannelSettings());
-        if (Channels.Count > ChannelCount) Channels.RemoveRange(ChannelCount, Channels.Count - ChannelCount);
-        for (int i = 0; i < ChannelCount; i++)
-        {
-            Channels[i] ??= new ChannelSettings();
-            if (string.IsNullOrWhiteSpace(Channels[i].Name)) Channels[i].Name = $"Канал {i + 1}";
-            Channels[i].Hotkey ??= Hotkey.None;
-            Channels[i].Volume = Math.Clamp(Channels[i].Volume, 0f, 2f);
-        }
+        Mode ??= "";
+        ServerAddress ??= "";
+        if (ServerPort <= 0 || ServerPort > 65000) ServerPort = Protocol.Net.DefaultPort;
+        if (string.IsNullOrWhiteSpace(ClientName)) ClientName = Environment.MachineName;
+        LastRoleId ??= "";
+        KeyHotkeys ??= new(); KeyVolumes ??= new(); KeyListen ??= new();
+        foreach (var k in KeyHotkeys.Keys.ToList()) KeyHotkeys[k] ??= Hotkey.None;
         ReplyHotkey ??= Hotkey.None;
         ClearAllHotkey ??= Hotkey.None;
-        if (SampleRate <= 0) SampleRate = 48000;
-        FirstInputChannel = Math.Clamp(FirstInputChannel, 1, 512);
-        FirstOutputChannel = Math.Clamp(FirstOutputChannel, 1, 512);
-        BufferMs = Math.Clamp(BufferMs, 5, 500);
+        BufferMs = Math.Clamp(BufferMs, 10, 300);
         TapThresholdMs = Math.Clamp(TapThresholdMs, 100, 1500);
-        ActivityHoldMs = Math.Clamp(ActivityHoldMs, 100, 5000);
         MasterVolume = Math.Clamp(MasterVolume, 0f, 2f);
         MicGainDb = Math.Clamp(MicGainDb, -30f, 30f);
-        AsioDriver ??= "";
         MicDeviceId ??= "";
         HeadphonesDeviceId ??= "";
         GitHubToken ??= "";

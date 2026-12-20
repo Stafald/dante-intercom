@@ -1,22 +1,22 @@
 using DanteIntercom.Audio;
+using DanteIntercom.Client;
 using NAudio.CoreAudioApi;
 
 namespace DanteIntercom.UI;
 
-public sealed class SettingsForm : Form
+public sealed class PanelSettingsForm : Form
 {
     public AppSettings Result { get; }
     private readonly HotkeyRouter _router;
     private readonly Func<Task> _checkUpdates;
 
-    private readonly ComboBox _asio = new() { DropDownStyle = ComboBoxStyle.DropDownList };
-    private readonly ComboBox _rate = new() { DropDownStyle = ComboBoxStyle.DropDownList };
-    private readonly NumericUpDown _firstIn = new() { Minimum = 1, Maximum = 503 };
-    private readonly NumericUpDown _firstOut = new() { Minimum = 1, Maximum = 503 };
-    private readonly Label _inRange = new() { AutoSize = true }, _outRange = new() { AutoSize = true };
+    private readonly PanelInfo _panel;
+    private readonly List<string> _rowKeyIds = new();
+    private readonly TextBox _server = new();
+    private readonly TextBox _clientName = new() { MaxLength = 40 };
     private readonly ComboBox _mic = new() { DropDownStyle = ComboBoxStyle.DropDownList };
     private readonly ComboBox _hp = new() { DropDownStyle = ComboBoxStyle.DropDownList };
-    private readonly NumericUpDown _buffer = new() { Minimum = 5, Maximum = 500 };
+    private readonly NumericUpDown _buffer = new() { Minimum = 10, Maximum = 300 };
 
     private readonly DataGridView _grid = new();
     private readonly ComboBox _pttMode = new() { DropDownStyle = ComboBoxStyle.DropDownList };
@@ -24,21 +24,22 @@ public sealed class SettingsForm : Form
     private readonly CheckBox _suppress = new() { AutoSize = true };
     private readonly Label _keyHint = new() { AutoSize = true, ForeColor = Color.DimGray };
 
-    private readonly NumericUpDown _thr = new() { Minimum = -90, Maximum = -10, DecimalPlaces = 0 };
-    private readonly NumericUpDown _hold = new() { Minimum = 100, Maximum = 5000, Increment = 100 };
     private readonly CheckBox _onTop = new() { AutoSize = true };
     private readonly CheckBox _autoUpd = new() { AutoSize = true };
     private readonly TextBox _token = new() { UseSystemPasswordChar = true, Width = 320 };
 
     private int _capturingRow = -1;
-    private const int RowReply = AppSettings.ChannelCount, RowClear = AppSettings.ChannelCount + 1;
+    private int RowReply => _rowKeyIds.Count;
+    private int RowClear => _rowKeyIds.Count + 1;
 
-    public SettingsForm(AppSettings s, HotkeyRouter router, Func<Task> checkUpdates)
+    public PanelSettingsForm(AppSettings s, HotkeyRouter router, PanelInfo panel, Func<Task> checkUpdates)
     {
         Result = s;
+        _panel = panel;
+        if (panel != null) foreach (var k in panel.Keys) _rowKeyIds.Add(AppSettings.KeyId(panel.RoleId, k.Target));
         _router = router;
         _checkUpdates = checkUpdates;
-        Text = "Настройки — Dante Intercom";
+        Text = "Настройки панели — Dante Intercom";
         Font = new Font("Segoe UI", 9.5f);
         StartPosition = FormStartPosition.CenterParent;
         FormBorderStyle = FormBorderStyle.Sizable;
@@ -100,31 +101,26 @@ public sealed class SettingsForm : Form
 
     private TabPage BuildAudioTab()
     {
-        var page = new TabPage("Звук и Dante") { AutoScroll = true };
+        var page = new TabPage("Звук и связь") { AutoScroll = true };
         var t = Table();
-        var asioRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0), Anchor = AnchorStyles.Left | AnchorStyles.Right };
-        _asio.Width = 330;
-        var refresh = new Button { Text = "Обновить", AutoSize = true };
+        var devRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+        var refresh = new Button { Text = "Обновить список устройств", AutoSize = true };
         refresh.Click += (_, _) => FillDevices();
-        asioRow.Controls.Add(_asio); asioRow.Controls.Add(refresh);
-        Row(t, "ASIO-драйвер (Dante Virtual Soundcard):", asioRow);
-        Row(t, "Частота дискретизации:", _rate);
-        Row(t, "Первый входной канал DVS:", WithLabel(_firstIn, _inRange));
-        Row(t, "Первый выходной канал DVS:", WithLabel(_firstOut, _outRange));
+        devRow.Controls.Add(refresh);
         Row(t, "Микрофон:", _mic);
         Row(t, "Наушники:", _hp);
-        Row(t, "Буфер синхронизации, мс:", _buffer);
-        _rate.Items.AddRange(new object[] { 44100, 48000, 88200, 96000 });
-        _firstIn.ValueChanged += (_, _) => _inRange.Text = $"каналы {_firstIn.Value}–{_firstIn.Value + 9}";
-        _firstOut.ValueChanged += (_, _) => _outRange.Text = $"каналы {_firstOut.Value}–{_firstOut.Value + 9}";
+        Row(t, "", devRow);
+        Row(t, "Буфер приёма, мс:", _buffer);
+        Row(t, "Адрес матрицы:", _server);
+        Row(t, "Имя этого компьютера:", _clientName);
 
         var hint = new Label
         {
             AutoSize = false, Dock = DockStyle.Top, Height = 110, Padding = new Padding(14, 4, 14, 4), ForeColor = Color.DimGray,
-            Text = "DVS должен работать в режиме ASIO, с числом каналов не меньше 20 (например, 32×32), и с той же частотой, что и сеть Dante.\n" +
-                   "Входы DVS 11–20 — голос собеседников по каналам 1–10, выходы DVS 11–20 — ваш микрофон в каналы 1–10. " +
-                   "Маршрутизация между ПК операторов делается в Dante Controller.\n" +
-                   "Буфер: меньше — ниже задержка, больше — устойчивее к щелчкам.",
+            Text = "Адрес матрицы: оставьте пустым — панель сама найдёт матрицу в этой подсети. " +
+                   "Можно указать IP или имя ПК (например 192.168.1.10 или 192.168.1.10:7300).\n" +
+                   "Имя компьютера видно техническому директору на матрице.\n" +
+                   "Буфер: меньше — ниже задержка, больше — устойчивее к щелчкам при плохой сети.",
         };
         page.Controls.Add(hint);
         page.Controls.Add(t);
@@ -133,7 +129,7 @@ public sealed class SettingsForm : Form
 
     private TabPage BuildKeysTab()
     {
-        var page = new TabPage("Каналы и клавиши");
+        var page = new TabPage("Горячие клавиши");
         _grid.Dock = DockStyle.Fill;
         _grid.AllowUserToAddRows = false;
         _grid.AllowUserToDeleteRows = false;
@@ -143,7 +139,7 @@ public sealed class SettingsForm : Form
         _grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
         _grid.BackgroundColor = SystemColors.Window;
         _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Num", HeaderText = "№", ReadOnly = true, FillWeight = 12 });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Name", HeaderText = "Название", FillWeight = 40, MaxInputLength = 32 });
+        _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Name", HeaderText = "Клавиша панели", FillWeight = 40, ReadOnly = true });
         _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Key", HeaderText = "Горячая клавиша", ReadOnly = true, FillWeight = 40 });
         _grid.Columns.Add(new DataGridViewButtonColumn { Name = "Assign", HeaderText = "", Text = "Назначить", UseColumnTextForButtonValue = true, FillWeight = 22 });
         _grid.Columns.Add(new DataGridViewButtonColumn { Name = "Clear", HeaderText = "", Text = "Очистить", UseColumnTextForButtonValue = true, FillWeight = 20 });
@@ -173,10 +169,8 @@ public sealed class SettingsForm : Form
 
     private TabPage BuildOtherTab()
     {
-        var page = new TabPage("Индикация и обновления") { AutoScroll = true };
+        var page = new TabPage("Окно и обновления") { AutoScroll = true };
         var t = Table();
-        Row(t, "Порог «канал говорит», dBFS:", _thr);
-        Row(t, "Удержание индикации, мс:", _hold);
         _onTop.Text = "Окно поверх всех окон";
         Row(t, "", _onTop);
         _autoUpd.Text = "Проверять обновления автоматически";
@@ -201,20 +195,10 @@ public sealed class SettingsForm : Form
     private void FillDevices()
     {
         var s = Result;
-        _asio.Items.Clear();
-        var drivers = AudioEngine.GetAsioDrivers();
-        _asio.Items.AddRange(drivers);
-        var pick = AudioEngine.PickDanteDriver(s.AsioDriver);
-        if (!string.IsNullOrEmpty(s.AsioDriver) && !drivers.Contains(s.AsioDriver))
-        {
-            _asio.Items.Insert(0, s.AsioDriver + " (не найден)");
-            _asio.SelectedIndex = 0;
-        }
-        else if (!string.IsNullOrEmpty(pick)) _asio.SelectedItem = pick;
-        else if (_asio.Items.Count > 0) _asio.SelectedIndex = 0;
-
-        FillCombo(_mic, AudioEngine.GetDevices(DataFlow.Capture), s.MicDeviceId);
-        FillCombo(_hp, AudioEngine.GetDevices(DataFlow.Render), s.HeadphonesDeviceId);
+        var micSel = (_mic.SelectedItem as DeviceInfo)?.Id ?? s.MicDeviceId;
+        var hpSel = (_hp.SelectedItem as DeviceInfo)?.Id ?? s.HeadphonesDeviceId;
+        FillCombo(_mic, AudioEngine.GetDevices(DataFlow.Capture), micSel);
+        FillCombo(_hp, AudioEngine.GetDevices(DataFlow.Render), hpSel);
     }
 
     private static void FillCombo(ComboBox cb, List<DeviceInfo> devs, string selectedId)
@@ -237,44 +221,39 @@ public sealed class SettingsForm : Form
     {
         var s = Result;
         FillDevices();
-        _rate.SelectedItem = s.SampleRate;
-        if (_rate.SelectedIndex < 0) { _rate.Items.Add(s.SampleRate); _rate.SelectedItem = s.SampleRate; }
-        _firstIn.Value = s.FirstInputChannel;
-        _firstOut.Value = s.FirstOutputChannel;
-        _inRange.Text = $"каналы {_firstIn.Value}–{_firstIn.Value + 9}";
-        _outRange.Text = $"каналы {_firstOut.Value}–{_firstOut.Value + 9}";
-        _buffer.Value = s.BufferMs;
+        _buffer.Value = Math.Clamp(s.BufferMs, 10, 300);
+        _server.Text = s.ServerAddress;
+        _clientName.Text = s.ClientName;
 
         _grid.Rows.Clear();
-        for (int i = 0; i < AppSettings.ChannelCount; i++)
-            _grid.Rows.Add((i + 1).ToString(), s.Channels[i].Name, s.Channels[i].Hotkey.ToString());
+        for (int i = 0; i < _rowKeyIds.Count; i++)
+        {
+            var k = _panel.Keys[i];
+            _grid.Rows.Add((i + 1).ToString(), $"{k.Name} ({DanteIntercom.Protocol.ShowConfig.KindLabel(k.Kind)})", GetRowHotkey(i).ToString());
+        }
         _grid.Rows.Add("↩", "Ответ (последнему вызвавшему)", s.ReplyHotkey.ToString());
         _grid.Rows.Add("✕", "Сбросить весь разговор", s.ClearAllHotkey.ToString());
-        _grid.Rows[RowReply].Cells["Name"].ReadOnly = true;
-        _grid.Rows[RowClear].Cells["Name"].ReadOnly = true;
 
         _pttMode.SelectedIndex = (int)s.PttMode;
         _tap.Value = s.TapThresholdMs;
         _suppress.Checked = s.SuppressHotkeys;
-        _thr.Value = (decimal)Math.Clamp(s.ActivityThresholdDb, -90, -10);
-        _hold.Value = s.ActivityHoldMs;
         _onTop.Checked = s.AlwaysOnTop;
         _autoUpd.Checked = s.CheckUpdates;
         _token.Text = s.GitHubToken;
     }
 
-    private Hotkey GetRowHotkey(int row) => row switch
+    private Hotkey GetRowHotkey(int row)
     {
-        RowReply => Result.ReplyHotkey,
-        RowClear => Result.ClearAllHotkey,
-        _ => Result.Channels[row].Hotkey,
-    };
+        if (row == RowReply) return Result.ReplyHotkey;
+        if (row == RowClear) return Result.ClearAllHotkey;
+        return Result.KeyHotkeys.TryGetValue(_rowKeyIds[row], out var hk) && hk != null ? hk : Hotkey.None;
+    }
 
     private void SetRowHotkey(int row, Hotkey hk)
     {
         if (row == RowReply) Result.ReplyHotkey = hk;
         else if (row == RowClear) Result.ClearAllHotkey = hk;
-        else Result.Channels[row].Hotkey = hk;
+        else Result.KeyHotkeys[_rowKeyIds[row]] = hk;
         _grid.Rows[row].Cells["Key"].Value = hk.ToString();
     }
 
@@ -323,25 +302,14 @@ public sealed class SettingsForm : Form
     private bool Commit()
     {
         var s = Result;
-        if (_asio.SelectedItem is string drv) s.AsioDriver = drv.EndsWith(" (не найден)") ? s.AsioDriver : drv;
-        if (_rate.SelectedItem is int rate) s.SampleRate = rate;
-        s.FirstInputChannel = (int)_firstIn.Value;
-        s.FirstOutputChannel = (int)_firstOut.Value;
         s.MicDeviceId = (_mic.SelectedItem as DeviceInfo)?.Id ?? "";
         s.HeadphonesDeviceId = (_hp.SelectedItem as DeviceInfo)?.Id ?? "";
         s.BufferMs = (int)_buffer.Value;
-
-        _grid.EndEdit();
-        for (int i = 0; i < AppSettings.ChannelCount; i++)
-        {
-            var name = (_grid.Rows[i].Cells["Name"].Value as string ?? "").Trim();
-            s.Channels[i].Name = string.IsNullOrEmpty(name) ? $"Канал {i + 1}" : name;
-        }
+        s.ServerAddress = _server.Text.Trim();
+        s.ClientName = string.IsNullOrWhiteSpace(_clientName.Text) ? Environment.MachineName : _clientName.Text.Trim();
         s.PttMode = (PttMode)Math.Max(0, _pttMode.SelectedIndex);
         s.TapThresholdMs = (int)_tap.Value;
         s.SuppressHotkeys = _suppress.Checked;
-        s.ActivityThresholdDb = (float)_thr.Value;
-        s.ActivityHoldMs = (int)_hold.Value;
         s.AlwaysOnTop = _onTop.Checked;
         s.CheckUpdates = _autoUpd.Checked;
         s.GitHubToken = _token.Text.Trim();
