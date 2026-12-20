@@ -14,7 +14,8 @@ public sealed class MatrixForm : Form
     private bool _dirty, _loading;
 
     private readonly Label _lblStatus = new(), _lblDante = new();
-    private readonly Button _btnApply = new(), _btnRevert = new(), _btnExport = new(), _btnImport = new(), _btnPanel = new(), _btnFirewall = new();
+    private readonly Button _btnApply = new(), _btnRevert = new(), _btnExport = new(), _btnImport = new(), _btnPanel = new(), _btnSettings = new();
+    private readonly LinkLabel _fwLink = new();
     private readonly LinkLabel _updateLink = new();
     private Version _pendingUpdate;
 
@@ -41,7 +42,6 @@ public sealed class MatrixForm : Form
     private readonly NumericUpDown _port = new() { Minimum = 1025, Maximum = 65000 };
     private readonly NumericUpDown _jitter = new() { Minimum = 5, Maximum = 200 };
     private readonly ComboBox _srvRole = new() { DropDownStyle = ComboBoxStyle.DropDownList };
-    private readonly CheckBox _autoUpd = new() { AutoSize = true, Text = "Проверять обновления автоматически (установка — только вручную)" };
     // Журнал
     private readonly TextBox _log = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, Font = new Font("Consolas", 9f) };
 
@@ -58,6 +58,8 @@ public sealed class MatrixForm : Form
         _server.Log += m => UiLog(m);
         _server.Changed += () => { if (IsHandleCreated) BeginInvoke(UpdateStatus); };
 
+        AutoScaleDimensions = new SizeF(96F, 96F);
+        AutoScaleMode = AutoScaleMode.Dpi;
         Text = $"Dante Intercom — матрица {Updater.CurrentVersion}";
         Font = new Font("Segoe UI", 9.5f);
         Size = new Size(1150, 760);
@@ -130,17 +132,36 @@ public sealed class MatrixForm : Form
         _updateLink.AutoSize = true; _updateLink.Location = new Point(10, 70);
         _updateLink.LinkColor = Color.FromArgb(120, 170, 255); _updateLink.ForeColor = Color.FromArgb(150, 154, 164);
         _updateLink.LinkClicked += (_, _) => RestartForUpdate();
-        var right = new FlowLayoutPanel { Dock = DockStyle.Right, Width = 330, FlowDirection = FlowDirection.TopDown, WrapContents = true, BackColor = Color.Transparent };
-        foreach (var (b, t) in new[] { (_btnPanel, "Открыть панель на этом ПК"), (_btnFirewall, "Разрешить в брандмауэре") })
+        var right = new FlowLayoutPanel { Dock = DockStyle.Right, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, BackColor = Color.Transparent };
+        foreach (var (b, t) in new[] { (_btnPanel, "Открыть панель на этом ПК"), (_btnSettings, "Настройки") })
         {
-            b.Text = t; b.Width = 155; b.Height = 30; b.FlatStyle = FlatStyle.Flat; b.ForeColor = Color.White; b.BackColor = Color.FromArgb(52, 55, 62);
+            b.Text = t; b.AutoSize = true; b.AutoSizeMode = AutoSizeMode.GrowAndShrink; b.MinimumSize = new Size(100, 32);
+            b.Padding = new Padding(10, 0, 10, 0); b.Margin = new Padding(6, 0, 0, 0);
+            b.FlatStyle = FlatStyle.Flat; b.ForeColor = Color.White; b.BackColor = Color.FromArgb(52, 55, 62);
             b.FlatAppearance.BorderColor = Color.FromArgb(70, 74, 82);
         }
         _btnPanel.Click += (_, _) => OpenPanel();
-        _btnFirewall.Click += (_, _) => AddFirewallRule();
-        right.Controls.AddRange(new Control[] { _btnPanel, _btnFirewall });
-        top.Controls.AddRange(new Control[] { _lblStatus, _lblDante, _updateLink, right });
-        top.Resize += (_, _) => { _lblStatus.Width = _lblDante.Width = Math.Max(200, top.Width - right.Width - 30); };
+        _btnSettings.Click += async (_, _) => await OpenSettings();
+        right.Controls.AddRange(new Control[] { _btnPanel, _btnSettings });
+        _fwLink.AutoSize = true; _fwLink.Visible = false;
+        _fwLink.LinkColor = Color.FromArgb(255, 170, 90); _fwLink.ForeColor = Color.FromArgb(255, 170, 90);
+        _fwLink.Text = "Брандмауэр Windows может блокировать панели. Разрешить подключения";
+        _fwLink.LinkArea = new LinkArea(_fwLink.Text.IndexOf("Разрешить", StringComparison.Ordinal), "Разрешить подключения".Length);
+        _fwLink.LinkClicked += async (_, _) =>
+        {
+            var err = await Task.Run(MatrixSettingsForm.AddFirewallRule);
+            if (err != null) MessageBox.Show(this, err, "Брандмауэр Windows", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            await CheckFirewall();
+        };
+        top.Controls.AddRange(new Control[] { _lblStatus, _lblDante, _updateLink, _fwLink, right });
+        void LayoutTop()
+        {
+            _lblStatus.Width = _lblDante.Width = Math.Max(200, top.ClientSize.Width - right.Width - top.Padding.Horizontal - 20);
+            _fwLink.Location = new Point(_updateLink.Visible && _updateLink.Text.Length > 0 ? _updateLink.Right + 20 : _updateLink.Left, _updateLink.Top);
+        }
+        top.Resize += (_, _) => LayoutTop();
+        right.SizeChanged += (_, _) => LayoutTop();
+        _updateLink.SizeChanged += (_, _) => LayoutTop();
 
         // ---- Низ: применить ----
         var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 46, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(8, 6, 8, 6) };
@@ -317,10 +338,6 @@ public sealed class MatrixForm : Form
         Row("Джиттер-буфер приёма голоса, мс:", _jitter);
         Row("Роль сервера:", _srvRole);
         Row("Адрес основного сервера (для резервного):", _primaryAddr);
-        Row("", _autoUpd);
-        var modeBtn = new Button { Text = "Сменить режим запуска…", AutoSize = true };
-        modeBtn.Click += (_, _) => SwitchMode();
-        Row("Режим: матрица (сервер)", modeBtn);
         _showName.TextChanged += (_, _) => { if (!_loading) { _edit.ShowName = _showName.Text.Trim(); SetDirty(true); } };
         _serverName.TextChanged += (_, _) => { if (!_loading) { _edit.Server.Name = _serverName.Text.Trim(); SetDirty(true); } };
         _port.ValueChanged += (_, _) => { if (!_loading) { _edit.Server.Port = (int)_port.Value; SetDirty(true); } };
@@ -333,7 +350,6 @@ public sealed class MatrixForm : Form
             SetDirty(true);
         };
         _primaryAddr.TextChanged += (_, _) => { if (!_loading) { _edit.Server.PrimaryAddress = _primaryAddr.Text.Trim(); SetDirty(true); } };
-        _autoUpd.CheckedChanged += (_, _) => { _s.CheckUpdates = _autoUpd.Checked; _s.Save(); };
 
         page.Controls.Add(new Label
         {
@@ -342,7 +358,7 @@ public sealed class MatrixForm : Form
                    "Резерв (по желанию): запустите матрицу на втором ПК, выберите «Резервный» и укажите адрес основного. " +
                    "Резервный сам забирает профиль шоу с основного, а если основной пропал на 3 секунды — принимает панели. " +
                    "Когда основной вернётся, панели перейдут обратно.\n" +
-                   "Брандмауэр: разрешите программе входящие подключения (кнопка вверху) — нужно один раз на ПК матрицы.",
+                   "Обновления, брандмауэр Windows и режим запуска — кнопка «Настройки» вверху окна.",
         });
         page.Controls.Add(t);
         return page;
@@ -392,7 +408,6 @@ public sealed class MatrixForm : Form
             _srvRole.SelectedIndex = _edit.Server.Role == ServerRole.Backup ? 1 : 0;
             _primaryAddr.Text = _edit.Server.PrimaryAddress;
             _primaryAddr.Enabled = _edit.Server.Role == ServerRole.Backup;
-            _autoUpd.Checked = _s.CheckUpdates;
         }
         finally { _loading = false; }
         LoadKeys();
@@ -562,7 +577,7 @@ public sealed class MatrixForm : Form
     private void CopyKeys()
     {
         var r = CurRole; if (r == null) return;
-        using var f = new Form { Text = "Копировать клавиши", FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(320, 140), MinimizeBox = false, MaximizeBox = false, ShowInTaskbar = false };
+        using var f = new Form { AutoScaleDimensions = new SizeF(96F, 96F), AutoScaleMode = AutoScaleMode.Dpi, Text = "Копировать клавиши", FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(320, 140), MinimizeBox = false, MaximizeBox = false, ShowInTaskbar = false };
         var cb = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Left = 12, Top = 36, Width = 296 };
         foreach (var x in _edit.Roles) if (x != r) cb.Items.Add(new Item(x.Id, x.Name));
         if (cb.Items.Count == 0) return;
@@ -807,7 +822,7 @@ public sealed class MatrixForm : Form
         var online = _server.GetOnline();
         using var f = new Form
         {
-            Text = "Назначить роль", FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent,
+            AutoScaleDimensions = new SizeF(96F, 96F), AutoScaleMode = AutoScaleMode.Dpi, Text = "Назначить роль", FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent,
             ClientSize = new Size(400, 360), MinimizeBox = false, MaximizeBox = false, ShowInTaskbar = false,
         };
         var lbl = new Label { Text = $"Компьютер: {o.Client} ({o.Address})\nСейчас: {o.Role}", Left = 12, Top = 10, Width = 376, Height = 40 };
@@ -819,8 +834,8 @@ public sealed class MatrixForm : Form
         }
         int cur = cfg.Roles.FindIndex(r => r.Id == o.RoleId);
         lb.SelectedIndex = cfg.Roles.Count == 0 ? -1 : Math.Max(0, cur);
-        var ok = new Button { Text = "Назначить", DialogResult = DialogResult.OK, Left = 212, Top = 316, Width = 85, Height = 30 };
-        var cancel = new Button { Text = "Отмена", DialogResult = DialogResult.Cancel, Left = 303, Top = 316, Width = 85, Height = 30 };
+        var ok = new Button { Text = "Назначить", DialogResult = DialogResult.OK, Left = 196, Top = 316, Width = 95, Height = 30 };
+        var cancel = new Button { Text = "Отмена", DialogResult = DialogResult.Cancel, Left = 297, Top = 316, Width = 91, Height = 30 };
         lb.DoubleClick += (_, _) => { f.DialogResult = DialogResult.OK; f.Close(); };
         f.Controls.AddRange(new Control[] { lbl, lb, ok, cancel });
         f.AcceptButton = ok; f.CancelButton = cancel;
@@ -830,7 +845,7 @@ public sealed class MatrixForm : Form
         if (err != null && err.StartsWith("busy:"))
         {
             var who = err[5..];
-            if (MessageBox.Show(this, $"Роль «{cfg.NameOf(it.Id)}» сейчас занята ({who}).\nЗабрать её у {who}? Тот компьютер увидит выбор роли.",
+            if (MessageBox.Show(this, $"Роль «{cfg.NameOf(it.Id)}» сейчас занята ({who}).\nЗабрать её у {who}? Тот компьютер останется без роли до нового назначения.",
                     "Роль занята", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             err = _server.AssignRole(o.SessionId, it.Id, true);
         }
@@ -842,7 +857,7 @@ public sealed class MatrixForm : Form
     {
         var o = SelectedOnline();
         if (o == null || string.IsNullOrEmpty(o.RoleId)) return;
-        if (MessageBox.Show(this, $"Освободить роль «{o.Role}» у компьютера {o.Client}?\nОн останется на связи и увидит выбор роли.",
+        if (MessageBox.Show(this, $"Освободить роль «{o.Role}» у компьютера {o.Client}?\nОн останется на связи без роли, пока вы не назначите новую.",
                 "Освободить роль", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         _server.ReleaseRole(o.SessionId);
         Tick();
@@ -858,35 +873,39 @@ public sealed class MatrixForm : Form
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "Панель", MessageBoxButtons.OK, MessageBoxIcon.Error); }
     }
 
-    private void AddFirewallRule()
+    private async Task OpenSettings()
     {
-        var exe = Updater.ExePath;
-        var cmd = $"/c netsh advfirewall firewall delete rule name=\"Dante Intercom\" & " +
-                  $"netsh advfirewall firewall add rule name=\"Dante Intercom\" dir=in action=allow program=\"{exe}\" enable=yes profile=any";
-        try
-        {
-            var p = Process.Start(new ProcessStartInfo("cmd.exe", cmd) { Verb = "runas", UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden });
-            p?.WaitForExit(15000);
-            UiLog(p?.ExitCode == 0 ? "Правило брандмауэра добавлено." : "netsh завершился с кодом " + p?.ExitCode);
-        }
-        catch (Exception ex) { UiLog("Брандмауэр: " + ex.Message); }
+        using var f = new MatrixSettingsForm(_s, () => CheckUpdates(true));
+        f.ShowDialog(this);
+        TopMost = _s.AlwaysOnTop;
+        if (f.SwitchModeRequested) SwitchMode();
+        await CheckFirewall();
     }
 
-    private async Task CheckUpdates(bool interactive)
+    private async Task CheckFirewall()
     {
-        if (!interactive && !_s.CheckUpdates) return;
+        var ok = await Task.Run(MatrixSettingsForm.FirewallRuleExists);
+        if (IsDisposed) return;
+        _fwLink.Visible = ok == false;
+        if (ok == false) UiLog("Нет правила брандмауэра Windows «Dante Intercom»: панели с других ПК могут не подключиться (Настройки → Брандмауэр).");
+    }
+
+    private async Task<string> CheckUpdates(bool interactive)
+    {
+        if (!interactive && !_s.CheckUpdates) return null;
         try
         {
             var v = await Updater.CheckAndDownloadAsync(_s.GitHubToken, null);
-            if (v != null)
+            if (v == null) return $"Установлена последняя версия ({Updater.CurrentVersion}).";
             {
                 _pendingUpdate = v;
                 var text = $"Загружено обновление {v}. Установить и перезапустить матрицу (связь прервётся на несколько секунд)";
                 _updateLink.Text = text;
                 _updateLink.LinkArea = new LinkArea(text.IndexOf("Установить", StringComparison.Ordinal), "Установить и перезапустить матрицу".Length);
+                return $"Загружена версия {v}. Нажмите ссылку «Установить и перезапустить матрицу» вверху окна.";
             }
         }
-        catch (Exception ex) { UiLog("Обновления: " + ex.Message); }
+        catch (Exception ex) { UiLog("Обновления: " + ex.Message); return "Ошибка проверки: " + ex.Message; }
     }
 
     private void RestartForUpdate()
@@ -937,7 +956,9 @@ public sealed class MatrixForm : Form
     {
         base.OnShown(e);
         SetDirty(false);
+        TopMost = _s.AlwaysOnTop;
         StartServer();
+        _ = CheckFirewall();
         _timer.Start();
         _updateTimer.Start();
         await Task.Delay(5000);

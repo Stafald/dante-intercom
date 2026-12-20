@@ -30,10 +30,9 @@ public sealed class PanelForm : Form
     private readonly LevelFader _micFader = new(), _masterFader = new();
     private readonly Label _status1 = new(), _title = new(), _version = new();
     private readonly LinkLabel _updateLink = new();
-    private readonly Button _btnSettings = new(), _btnClear = new(), _btnRole = new(), _btnServer = new();
+    private readonly Button _btnSettings = new(), _btnClear = new(), _btnServer = new();
     private string _notice;
     private long _noticeUntil;
-    private RoleChooser _chooser;
 
     private readonly System.Windows.Forms.Timer _uiTimer = new() { Interval = 33 };
     private readonly System.Windows.Forms.Timer _audioRetry = new() { Interval = 3000 };
@@ -94,16 +93,13 @@ public sealed class PanelForm : Form
         _status1.TextAlign = ContentAlignment.MiddleLeft;
         StyleButton(_btnSettings, "Настройки");
         _btnSettings.Click += (_, _) => OpenSettings();
-        StyleButton(_btnRole, "Сменить роль");
-        _btnRole.Click += (_, _) => ChangeRole();
         StyleButton(_btnServer, "Сервер…");
         _btnServer.Click += (_, _) => PickServer();
-        top.Controls.AddRange(new Control[] { _title, _status1, _btnServer, _btnRole, _btnSettings });
+        top.Controls.AddRange(new Control[] { _title, _status1, _btnServer, _btnSettings });
         top.Resize += (_, _) =>
         {
             _btnSettings.SetBounds(top.Width - 12 - 110, 10, 110, 32);
-            _btnRole.SetBounds(_btnSettings.Left - 8 - 130, 10, 130, 32);
-            _btnServer.SetBounds(_btnRole.Left - 8 - 100, 10, 100, 32);
+            _btnServer.SetBounds(_btnSettings.Left - 8 - 100, 10, 100, 32);
             _status1.Left = Math.Max(_title.Right + 24, 200);
             _status1.Width = Math.Max(100, _btnServer.Left - 12 - _status1.Left);
         };
@@ -204,9 +200,11 @@ public sealed class PanelForm : Form
         {
             _grid.Visible = false;
             _empty.Visible = true;
-            _empty.Text = p == null ? (string.IsNullOrEmpty(_s.ServerAddress)
-                    ? "Нет роли. Поиск матрицы в сети…\nЧтобы указать адрес вручную, нажмите «Сервер…» вверху."
-                    : $"Нет роли. Подключение к {_s.ServerAddress}…\nСменить адрес — кнопка «Сервер…» вверху.") : "У этой роли нет клавиш. Их назначает технический директор на матрице.";
+            _empty.Text = p == null && _connected
+                    ? $"Роль не назначена.\nРоль назначает технический директор на матрице (вкладка «Онлайн»).\nИмя этого компьютера: {_s.ClientName}"
+                : p == null ? (string.IsNullOrEmpty(_s.ServerAddress)
+                    ? "Поиск матрицы в сети…\nЧтобы указать адрес вручную, нажмите «Сервер…» вверху."
+                    : $"Подключение к {_s.ServerAddress}…\nСменить адрес — кнопка «Сервер…» вверху.") : "У этой роли нет клавиш. Их назначает технический директор на матрице.";
         }
         else
         {
@@ -247,7 +245,6 @@ public sealed class PanelForm : Form
         _hotkeys = hks;
         _grid.ResumeLayout();
         _title.Text = p == null ? "INTERCOM" : p.RoleName.ToUpperInvariant();
-        _btnRole.Enabled = p != null;
         OnTalkChanged();
         UpdateStatus();
     }
@@ -354,13 +351,13 @@ public sealed class PanelForm : Form
         s.ConnectedChanged += c => Ui(() =>
         {
             _connected = c;
-            if (!c) { CloseChooser(); ShowPanel(null); }
+            if (!c) ShowPanel(null);
             UpdateStatus();
         });
-        s.Roles += (roles, show) => Ui(() => ShowChooser(roles, show));
+        s.Waiting += show => Ui(() => { ClearAll(); ShowPanel(null); });
+        s.Unassigned += () => Ui(() => { ClearAll(); _s.LastRoleId = ""; SaveSoon(); });
         s.Panel += p => Ui(() =>
         {
-            CloseChooser();
             _s.LastRoleId = p.RoleId; SaveSoon();
             ShowPanel(p);
             _stateDirty = true;
@@ -380,39 +377,8 @@ public sealed class PanelForm : Form
         try { BeginInvoke(a); } catch { }
     }
 
-    private void ShowChooser(List<RoleInfo> roles, string show)
-    {
-        ShowPanel(null);
-        _netText = "Выберите роль";
-        UpdateStatus();
-        if (_chooser != null && !_chooser.IsDisposed) { _chooser.SetRoles(roles, show); return; }
-        _chooser = new RoleChooser(roles, show, _s.LastRoleId);
-        _chooser.Picked += r =>
-        {
-            if (r.Busy && MessageBox.Show(this, $"Роль «{r.Name}» уже занята ({r.By}).\nЗабрать её на этот компьютер?",
-                    "Роль занята", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-            _session?.Login(r.Id, r.Busy);
-        };
-        _chooser.FormClosed += (_, _) => _chooser = null;
-        _chooser.Show(this);
-    }
-
-    private void CloseChooser()
-    {
-        if (_chooser != null && !_chooser.IsDisposed) _chooser.Close();
-        _chooser = null;
-    }
-
     private void OnServerError(string code, string msg, System.Text.Json.Nodes.JsonNode m)
     {
-        if (code == "busy")
-        {
-            string role = (string)m["role"], by = (string)m["by"];
-            if (MessageBox.Show(this, $"{msg}\nЗабрать роль на этот компьютер?", "Роль занята",
-                    MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
-                _session?.Login(role, true);
-            return;
-        }
         _netText = msg;
         UpdateStatus();
         if (code == "proto")
@@ -437,12 +403,6 @@ public sealed class PanelForm : Form
         _s.Save();
         ClearAll();
         StartSession();
-    }
-
-    private void ChangeRole()
-    {
-        ClearAll();
-        _session?.ChangeRole();
     }
 
     private void ApplyStatus(StatusInfo st)
@@ -475,7 +435,7 @@ public sealed class PanelForm : Form
         else
         {
             lines.Add(_netText);
-            if (!_connected && _netText != "Выберите роль") bad = bad || _netText.StartsWith("Нет связи") || _netText.StartsWith("Связь");
+            if (!_connected) bad = bad || _netText.StartsWith("Нет связи") || _netText.StartsWith("Связь");
         }
         if (lines.Count > 2) lines.RemoveRange(2, lines.Count - 2);
         _status1.ForeColor = bad ? Theme.Talk : notice ? Theme.Incoming : Theme.TextDim;
@@ -690,54 +650,5 @@ public sealed class PanelForm : Form
         _hook.Dispose();
         _audio.Dispose();
         base.OnFormClosing(e);
-    }
-}
-
-/// <summary>Выбор роли при подключении.</summary>
-public sealed class RoleChooser : Form
-{
-    private readonly ListBox _list = new();
-    private readonly Label _lbl = new();
-    private readonly string _preferred;
-    public event Action<RoleInfo> Picked;
-
-    public RoleChooser(List<RoleInfo> roles, string show, string preferred)
-    {
-        _preferred = preferred;
-        Text = "Выбор роли";
-        FormBorderStyle = FormBorderStyle.FixedDialog;
-        StartPosition = FormStartPosition.CenterParent;
-        MinimizeBox = false; MaximizeBox = false; ShowInTaskbar = false;
-        ClientSize = new Size(380, 400);
-        Font = new Font("Segoe UI", 10f);
-        _lbl.SetBounds(12, 10, 356, 40);
-        _list.SetBounds(12, 52, 356, 290);
-        _list.IntegralHeight = false;
-        _list.DoubleClick += (_, _) => Pick();
-        var ok = new Button { Text = "Войти", Left = 192, Top = 354, Width = 85, Height = 30 };
-        ok.Click += (_, _) => Pick();
-        var cancel = new Button { Text = "Позже", Left = 283, Top = 354, Width = 85, Height = 30, DialogResult = DialogResult.Cancel };
-        cancel.Click += (_, _) => Close();
-        Controls.AddRange(new Control[] { _lbl, _list, ok, cancel });
-        AcceptButton = ok; CancelButton = cancel;
-        SetRoles(roles, show);
-    }
-
-    public void SetRoles(List<RoleInfo> roles, string show)
-    {
-        var sel = (_list.SelectedItem as RoleInfo)?.Id ?? _preferred;
-        _lbl.Text = $"Шоу: {show}\nКакую роль занимает этот компьютер?";
-        _list.BeginUpdate();
-        _list.Items.Clear();
-        foreach (var r in roles) _list.Items.Add(r);
-        _list.EndUpdate();
-        int idx = roles.FindIndex(r => r.Id == sel);
-        if (idx < 0) idx = roles.FindIndex(r => !r.Busy);
-        if (idx >= 0) _list.SelectedIndex = idx;
-    }
-
-    private void Pick()
-    {
-        if (_list.SelectedItem is RoleInfo r) Picked?.Invoke(r);
     }
 }

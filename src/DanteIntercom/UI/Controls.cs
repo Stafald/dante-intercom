@@ -406,7 +406,7 @@ public static class InputBox
     {
         using var f = new Form
         {
-            Text = title, FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent,
+            AutoScaleDimensions = new SizeF(96F, 96F), AutoScaleMode = AutoScaleMode.Dpi, Text = title, FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent,
             MinimizeBox = false, MaximizeBox = false, ClientSize = new Size(360, 120), ShowInTaskbar = false,
             Font = new Font("Segoe UI", 9.5f),
         };

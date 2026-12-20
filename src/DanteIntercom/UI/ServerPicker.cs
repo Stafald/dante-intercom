@@ -18,6 +18,8 @@ public sealed class ServerPicker : Form
 
     public ServerPicker(string address, int port)
     {
+        AutoScaleDimensions = new SizeF(96F, 96F);
+        AutoScaleMode = AutoScaleMode.Dpi;
         Text = "Подключение к матрице";
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterParent;

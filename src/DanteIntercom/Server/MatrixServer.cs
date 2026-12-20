@@ -60,6 +60,38 @@ public sealed class MatrixServer : IDisposable
 {
     // ---------- Конфигурация и маршрутизация ----------
     private readonly object _lock = new();
+
+    // ---- Закрепление ролей за компьютерами (роль назначает только матрица) ----
+    public static string AssignFile => Path.Combine(AppSettings.Folder, "assignments.json");
+    private readonly Dictionary<string, string> _assign = LoadAssign();
+
+    private static Dictionary<string, string> LoadAssign()
+    {
+        try
+        {
+            if (File.Exists(AssignFile))
+                return new Dictionary<string, string>(
+                    System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(AssignFile)) ?? new(),
+                    StringComparer.OrdinalIgnoreCase);
+        }
+        catch { }
+        return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Под _lock.</summary>
+    private void SetAssign(string client, string roleId)
+    {
+        if (string.IsNullOrEmpty(client)) return;
+        foreach (var k in _assign.Where(kv => kv.Value == roleId && !string.Equals(kv.Key, client, StringComparison.OrdinalIgnoreCase)).Select(kv => kv.Key).ToList())
+            _assign.Remove(k);
+        if (roleId == null) _assign.Remove(client); else _assign[client] = roleId;
+        try
+        {
+            Directory.CreateDirectory(AppSettings.Folder);
+            File.WriteAllText(AssignFile, System.Text.Json.JsonSerializer.Serialize(_assign));
+        }
+        catch { }
+    }
     private ShowConfig _cfg;
     public ShowConfig Config { get { lock (_lock) return _cfg.Clone(); } }
 
@@ -677,19 +709,7 @@ public sealed class MatrixServer : IDisposable
                     return;
                 }
                 if (!Active) { SendRedirect(s); return; }
-                SendRoles(s);
-                break;
-
-            case "login":
-                if (!Active) { SendRedirect(s); return; }
-                HandleLogin(s, (string)m["role"], (bool?)m["force"] ?? false);
-                break;
-
-            case "logout":
-                lock (_lock) { s.LoggedIn = false; s.RoleId = ""; }
-                RebuildRoute();
-                SendRoles(s);
-                Changed?.Invoke();
+                AutoLogin(s, (string)m["role"]);
                 break;
 
             case "state":
@@ -704,24 +724,36 @@ public sealed class MatrixServer : IDisposable
         }
     }
 
-    private void SendRoles(Session s)
+    /// <summary>Панель ждёт, пока техдиректор назначит ей роль.</summary>
+    private void SendWaiting(Session s)
     {
-        lock (_lock)
-        {
-            var roles = new JsonArray();
-            foreach (var r in _cfg.Roles)
-            {
-                var by = _sessions.Values.FirstOrDefault(x => x.LoggedIn && x.RoleId == r.Id && x != s);
-                roles.Add(new JsonObject { ["id"] = r.Id, ["name"] = r.Name, ["busy"] = by != null, ["by"] = by?.ClientName ?? "" });
-            }
-            s.Conn.Send(new JsonObject { ["t"] = "roles", ["show"] = _cfg.ShowName, ["server"] = _cfg.Server.Name, ["roles"] = roles });
-        }
+        lock (_lock) s.Conn.Send(new { t = "waiting", show = _cfg.ShowName, server = _cfg.Server.Name });
     }
 
-    private void HandleLogin(Session s, string roleId, bool force)
+    /// <summary>
+    /// При подключении панель получает закреплённую за ней роль. Если закрепления нет (например, это резервный сервер
+    /// или первый запуск после обновления), принимается последняя роль панели, но только если она никому не закреплена и свободна.
+    /// </summary>
+    private void AutoLogin(Session s, string hint)
     {
-        var err = DoLogin(s, roleId, force, false);
-        if (err == "norole") s.Conn.Send(new { t = "error", code = "norole", msg = "Такой роли нет в профиле шоу." });
+        string target = null; bool force = false;
+        lock (_lock)
+        {
+            if (_assign.TryGetValue(s.ClientName, out var a)) target = a;
+            else if (!string.IsNullOrEmpty(hint) && !_assign.ContainsValue(hint)) target = hint;
+            if (target != null && _cfg.Roles.All(r => r.Id != target)) target = null;
+            if (target != null)
+            {
+                var other = _sessions.Values.FirstOrDefault(x => x.LoggedIn && x.RoleId == target && x != s);
+                if (other != null)
+                {
+                    // Своё же «зависшее» подключение после обрыва — забираем, чужое — ждём назначения.
+                    if (string.Equals(other.ClientName, s.ClientName, StringComparison.OrdinalIgnoreCase)) force = true;
+                    else target = null;
+                }
+            }
+        }
+        if (target == null || DoLogin(s, target, force, false) != null) SendWaiting(s);
     }
 
     /// <summary>Вход сессии в роль. Возвращает null, "norole" или "busy:имя ПК".</summary>
@@ -735,13 +767,8 @@ public sealed class MatrixServer : IDisposable
             if (role == null) return "norole";
             roleName = role.Name;
             old = _sessions.Values.FirstOrDefault(x => x.LoggedIn && x.RoleId == roleId && x != s);
-            if (old != null && !force)
-            {
-                if (!byMatrix)
-                    s.Conn.Send(new { t = "error", code = "busy", role = roleId, by = old.ClientName,
-                        msg = $"Роль уже занята ({old.ClientName})." });
-                return "busy:" + old.ClientName;
-            }
+            if (old != null && !force) return "busy:" + old.ClientName;
+            if (byMatrix || !_assign.ContainsKey(s.ClientName)) SetAssign(s.ClientName, roleId);
             s.RoleId = roleId;
             s.LoggedIn = true;
             s.LastCaller = -1;
@@ -752,10 +779,14 @@ public sealed class MatrixServer : IDisposable
         }
         if (old != null)
         {
-            old.Conn.Send(new { t = "kicked", msg = byMatrix
-                ? $"Техдиректор передал роль «{roleName}» другому компьютеру ({s.ClientName})."
-                : $"Роль забрал другой компьютер ({s.ClientName})." });
-            old.Conn.Close();
+            bool same = string.Equals(old.ClientName, s.ClientName, StringComparison.OrdinalIgnoreCase);
+            lock (_lock) { old.LoggedIn = false; old.RoleId = ""; }
+            if (same) old.Conn.Close();
+            else
+            {
+                old.Conn.Send(new { t = "kicked", msg = $"Техдиректор передал роль «{roleName}» другому компьютеру ({s.ClientName}). Ожидайте назначения роли." });
+                SendWaiting(old);
+            }
         }
         Log?.Invoke((byMatrix ? "Назначена роль: " : "Подключился: ") + $"{roleName} ({s.ClientName}, {s.Conn.Remote?.Address})");
         RebuildRoute();
@@ -776,17 +807,17 @@ public sealed class MatrixServer : IDisposable
         return r; // busy:имя
     }
 
-    /// <summary>Освободить роль: компьютер остаётся на связи и видит выбор роли.</summary>
+    /// <summary>Освободить роль: компьютер остаётся на связи и ждёт нового назначения.</summary>
     public void ReleaseRole(ushort sessionId)
     {
         Session s;
         lock (_lock) _sessions.TryGetValue(sessionId, out s);
         if (s == null || !s.LoggedIn) return;
         string name = NameOfRole(s.RoleId);
-        lock (_lock) { s.LoggedIn = false; s.RoleId = ""; }
-        s.Conn.Send(new { t = "released", msg = $"Техдиректор освободил роль «{name}». Выберите роль." });
+        lock (_lock) { s.LoggedIn = false; s.RoleId = ""; SetAssign(s.ClientName, null); }
+        s.Conn.Send(new { t = "released", msg = $"Техдиректор снял с этого компьютера роль «{name}». Ожидайте назначения роли." });
         RebuildRoute();
-        SendRoles(s);
+        SendWaiting(s);
         Log?.Invoke($"Роль освобождена: {name} ({s.ClientName})");
         Changed?.Invoke();
     }
@@ -1118,7 +1149,7 @@ public sealed class MatrixServer : IDisposable
                     if (s.Reply && s.ReplyTarget >= 0 && s.ReplyTarget < _eps.Length) talking.Add("↩ " + _eps[s.ReplyTarget].Name);
                     lvl = s.InPeak; s.InPeak = 0;
                 }
-                list.Add(new OnlineInfo(s.Id, s.LoggedIn ? s.RoleId : "", s.LoggedIn ? _cfg.NameOf(s.RoleId) : "— выбирает роль —",
+                list.Add(new OnlineInfo(s.Id, s.LoggedIn ? s.RoleId : "", s.LoggedIn ? _cfg.NameOf(s.RoleId) : "— ждёт назначения роли —",
                     s.ClientName, s.Conn.Remote?.Address?.ToString() ?? "", s.Version, string.Join(", ", talking), lvl));
             }
         }

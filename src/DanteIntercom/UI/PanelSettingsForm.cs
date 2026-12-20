@@ -43,6 +43,8 @@ public sealed class PanelSettingsForm : Form
         if (panel != null) foreach (var k in panel.Keys) _rowKeyIds.Add(AppSettings.KeyId(panel.RoleId, k.Target));
         _router = router;
         _checkUpdates = checkUpdates;
+        AutoScaleDimensions = new SizeF(96F, 96F);
+        AutoScaleMode = AutoScaleMode.Dpi;
         Text = "Настройки панели — Dante Intercom";
         Font = new Font("Segoe UI", 9.5f);
         StartPosition = FormStartPosition.CenterParent;

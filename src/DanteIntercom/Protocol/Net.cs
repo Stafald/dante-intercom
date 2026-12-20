@@ -17,7 +17,7 @@ namespace DanteIntercom.Protocol;
 public static class Net
 {
     public const int DefaultPort = 7300;
-    public const int ProtocolVersion = 1;
+    public const int ProtocolVersion = 2;
     public const int SampleRate = 48000;
     public const int FrameSamples = 240; // 5 мс
     public const int HeaderSize = 12;

@@ -5,11 +5,6 @@ using DanteIntercom.Protocol;
 
 namespace DanteIntercom.Client;
 
-public sealed record RoleInfo(string Id, string Name, bool Busy, string By)
-{
-    public override string ToString() => Busy ? $"{Name}   (занято: {By})" : Name;
-}
-
 public sealed class PanelKey
 {
     public string Target = "";
@@ -45,7 +40,10 @@ public sealed class StatusInfo
 public sealed class ClientSession : IDisposable
 {
     public event Action<string> StateText;
-    public event Action<List<RoleInfo>, string> Roles;
+    /// <summary>Роль не назначена: панель ждёт техдиректора (аргумент — название шоу).</summary>
+    public event Action<string> Waiting;
+    /// <summary>Техдиректор снял роль с этого компьютера.</summary>
+    public event Action Unassigned;
     public event Action<PanelInfo> Panel;
     public event Action<StatusInfo> Status;
     public event Action<string, string, JsonNode> Error;
@@ -163,7 +161,7 @@ public sealed class ClientSession : IDisposable
         _conn = conn;
         ServerText = name;
         conn.StartReading();
-        conn.Send(new { t = "hello", proto = Net.ProtocolVersion, client = _clientName, version = Updater.CurrentVersion.ToString() });
+        conn.Send(new { t = "hello", proto = Net.ProtocolVersion, client = _clientName, role = _autoRole ?? "", version = Updater.CurrentVersion.ToString() });
         ConnectedChanged?.Invoke(true);
 
         while (!closed.Task.IsCompleted && !ct.IsCancellationRequested)
@@ -182,18 +180,11 @@ public sealed class ClientSession : IDisposable
     {
         switch ((string)m["t"])
         {
-            case "roles":
-                {
-                    var roles = m["roles"].AsArray().Select(r => new RoleInfo((string)r["id"], (string)r["name"], (bool)r["busy"], (string)r["by"])).ToList();
-                    var show = (string)m["show"] ?? "";
-                    var auto = _autoRole;
-                    var mine = roles.FirstOrDefault(r => r.Id == auto);
-                    if (mine != null && (!mine.Busy || mine.By == _clientName))
-                        conn.Send(new { t = "login", role = auto, force = mine.Busy });
-                    else
-                        Roles?.Invoke(roles, show);
-                    break;
-                }
+            case "waiting":
+                _session = 0;
+                StateText?.Invoke($"На связи: {ServerText} · ожидание роли");
+                Waiting?.Invoke((string)m["show"] ?? "");
+                break;
             case "welcome":
                 _session = (ushort)(int)m["session"];
                 _udpServer = new IPEndPoint(addr, (int)m["udpPort"]);
@@ -242,29 +233,19 @@ public sealed class ClientSession : IDisposable
             case "released":
                 _autoRole = null;
                 _session = 0;
+                Unassigned?.Invoke();
                 Notice?.Invoke((string)m["msg"]);
                 break;
             case "kicked":
                 _autoRole = null;
+                _session = 0;
+                Unassigned?.Invoke();
                 Kicked?.Invoke((string)m["msg"]);
                 break;
             case "error":
                 Error?.Invoke((string)m["code"], (string)m["msg"], m);
                 break;
         }
-    }
-
-    public void Login(string roleId, bool force)
-    {
-        _autoRole = roleId;
-        _conn?.Send(new { t = "login", role = roleId, force });
-    }
-
-    public void ChangeRole()
-    {
-        _autoRole = null;
-        _session = 0;
-        _conn?.Send(new { t = "logout" });
     }
 
     public void SendState(int rev, bool[] talk, bool[] listen, float[] vol, bool reply)
