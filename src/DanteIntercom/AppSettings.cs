@@ -17,6 +17,8 @@ public sealed class AppSettings
 {
     // --- Режим запуска: "" (спросить), "panel", "matrix" ---
     public string Mode { get; set; } = "";
+    /// <summary>Режим выбран явно в этом экземпляре — только тогда он перезаписывается на диске.</summary>
+    [JsonIgnore] public bool ModeExplicit { get; set; }
 
     // --- Подключение панели ---
     /// <summary>Адрес матрицы (host[:port]). Пусто — автопоиск в сети.</summary>
@@ -94,6 +96,16 @@ public sealed class AppSettings
         try
         {
             Directory.CreateDirectory(Folder);
+            if (!ModeExplicit && File.Exists(FilePath))
+            {
+                // другой экземпляр (панель/матрица) мог сменить режим — не затираем его
+                try
+                {
+                    var disk = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), JsonOpts);
+                    if (disk != null) Mode = disk.Mode ?? "";
+                }
+                catch { }
+            }
             var tmp = FilePath + ".tmp";
             File.WriteAllText(tmp, JsonSerializer.Serialize(this, JsonOpts));
             File.Move(tmp, FilePath, true);

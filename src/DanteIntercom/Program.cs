@@ -29,6 +29,7 @@ internal static class Program
             mode = ModeChooser.Ask();
             if (mode == null) return;
             settings.Mode = mode;
+            settings.ModeExplicit = true;
             settings.Save();
         }
 
@@ -49,9 +50,9 @@ internal static class Program
 }
 
 /// <summary>Первый запуск: кем будет этот компьютер.</summary>
-internal static class ModeChooser
+public static class ModeChooser
 {
-    public static string Ask()
+    public static string Ask(string current = null)
     {
         using var f = new Form
         {
@@ -59,7 +60,8 @@ internal static class ModeChooser
             MinimizeBox = false, MaximizeBox = false, ClientSize = new Size(520, 260), Font = new Font("Segoe UI", 10f),
         };
         string result = null;
-        var lbl = new Label { Text = "Что запускаем на этом компьютере?", Left = 20, Top = 16, Width = 480, Height = 24, Font = new Font("Segoe UI Semibold", 11f) };
+        var lbl = new Label { Text = current == null ? "Что запускаем на этом компьютере?" :
+            $"Сейчас: {(current == "matrix" ? "матрица" : "панель")}. Что запускать на этом компьютере?", Left = 20, Top = 16, Width = 480, Height = 24, Font = new Font("Segoe UI Semibold", 11f) };
         var panel = new Button { Left = 20, Top = 52, Width = 480, Height = 70, TextAlign = ContentAlignment.MiddleLeft,
             Text = "  Панель оператора\n  Микрофон и наушники, клавиши разговора. Для всех рабочих мест." };
         var matrix = new Button { Left = 20, Top = 132, Width = 480, Height = 70, TextAlign = ContentAlignment.MiddleLeft,
@@ -67,9 +69,49 @@ internal static class ModeChooser
         panel.Click += (_, _) => { result = "panel"; f.Close(); };
         matrix.Click += (_, _) => { result = "matrix"; f.Close(); };
         var hint = new Label { Left = 20, Top = 212, Width = 480, Height = 40, ForeColor = Color.DimGray,
-            Text = "Выбор запоминается. Сменить можно ярлыком с ключом --panel или --matrix, или в папке настроек." };
+            Text = "Выбор запоминается. Сменить можно в настройках программы кнопкой «Сменить режим запуска»." };
         f.Controls.AddRange(new Control[] { lbl, panel, matrix, hint });
         f.ShowDialog();
         return result;
+    }
+
+    public static string Label(string mode) => mode == "matrix" ? "Матрица (сервер)" : "Панель оператора";
+
+    /// <summary>
+    /// Кнопка «Сменить режим запуска»: сохраняет выбор и спрашивает про перезапуск.
+    /// Возвращает новый режим, если нужно перезапуститься в нём сейчас; иначе null.
+    /// </summary>
+    public static string Switch(IWin32Window owner, string current, out string saved)
+    {
+        saved = null;
+        var mode = Ask(current);
+        if (mode == null) return null;
+        var s = AppSettings.Load();
+        s.Mode = mode;
+        s.ModeExplicit = true;
+        s.Save();
+        saved = mode;
+        if (mode == current)
+        {
+            MessageBox.Show(owner, $"Режим запуска: {Label(mode)}. Ничего не изменилось.", "Режим запуска",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return null;
+        }
+        string warn = current == "matrix" ? "\nМатрица остановится — все панели потеряют связь." : "";
+        var r = MessageBox.Show(owner, $"Теперь программа будет запускаться как «{Label(mode)}».\nПерезапустить её сейчас?{warn}",
+            "Режим запуска", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+        return r == DialogResult.Yes ? mode : null;
+    }
+
+    public static void Relaunch(string mode)
+    {
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Updater.ExePath, "--" + mode) { UseShellExecute = false });
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show("Не удалось перезапустить программу: " + ex.Message, "Режим запуска", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
 }

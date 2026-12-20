@@ -307,6 +307,9 @@ public sealed class MatrixForm : Form
         Row("Роль сервера:", _srvRole);
         Row("Адрес основного сервера (для резервного):", _primaryAddr);
         Row("", _autoUpd);
+        var modeBtn = new Button { Text = "Сменить режим запуска…", AutoSize = true };
+        modeBtn.Click += (_, _) => SwitchMode();
+        Row("Режим: матрица (сервер)", modeBtn);
         _showName.TextChanged += (_, _) => { if (!_loading) { _edit.ShowName = _showName.Text.Trim(); SetDirty(true); } };
         _serverName.TextChanged += (_, _) => { if (!_loading) { _edit.Server.Name = _serverName.Text.Trim(); SetDirty(true); } };
         _port.ValueChanged += (_, _) => { if (!_loading) { _edit.Server.Port = (int)_port.Value; SetDirty(true); } };
@@ -831,6 +834,19 @@ public sealed class MatrixForm : Form
     }
 
     private bool _closingForUpdate;
+
+    private void SwitchMode()
+    {
+        if (_dirty && MessageBox.Show(this, "Есть неприменённые изменения профиля. При перезапуске они будут потеряны. Продолжить?",
+                "Режим запуска", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+        var relaunch = ModeChooser.Switch(this, "matrix", out var saved);
+        if (saved != null) _s.Mode = saved;
+        if (relaunch == null) return;
+        _server.Stop();
+        ModeChooser.Relaunch(relaunch);
+        _closingForUpdate = true;
+        Close();
+    }
 
     private void StartServer()
     {

@@ -264,7 +264,17 @@ public sealed class PanelForm : Form
     private void OpenSettings()
     {
         using var f = new PanelSettingsForm(_s.Clone(), _router, _panel, () => CheckUpdates(true));
-        if (f.ShowDialog(this) != DialogResult.OK) return;
+        var res = f.ShowDialog(this);
+        if (f.SavedMode != null) _s.Mode = f.SavedMode;
+        if (f.RelaunchMode != null)
+        {
+            _session?.Dispose(); _session = null;
+            _audio.Stop();
+            ModeChooser.Relaunch(f.RelaunchMode);
+            Close();
+            return;
+        }
+        if (res != DialogResult.OK) return;
         var old = _s;
         _s = f.Result;
         _s.Normalize();

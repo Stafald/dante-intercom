@@ -7,6 +7,10 @@ namespace DanteIntercom.UI;
 public sealed class PanelSettingsForm : Form
 {
     public AppSettings Result { get; }
+    /// <summary>Режим, выбранный кнопкой «Сменить режим запуска» (null — не менялся).</summary>
+    public string SavedMode { get; private set; }
+    /// <summary>Перезапуститься сейчас в этом режиме.</summary>
+    public string RelaunchMode { get; private set; }
     private readonly HotkeyRouter _router;
     private readonly Func<Task> _checkUpdates;
 
@@ -186,6 +190,14 @@ public sealed class PanelSettingsForm : Form
             System.Diagnostics.Process.Start("explorer.exe", AppSettings.Folder);
         };
         Row(t, "", openFolder);
+        var mode = new Button { Text = "Сменить режим запуска…", AutoSize = true };
+        mode.Click += (_, _) =>
+        {
+            var relaunch = ModeChooser.Switch(this, "panel", out var saved);
+            if (saved != null) { SavedMode = saved; Result.Mode = saved; }
+            if (relaunch != null) { RelaunchMode = relaunch; DialogResult = DialogResult.Cancel; Close(); }
+        };
+        Row(t, "Режим: панель оператора", mode);
         page.Controls.Add(t);
         return page;
     }
