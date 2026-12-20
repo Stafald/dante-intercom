@@ -50,6 +50,8 @@ public sealed class ClientSession : IDisposable
     public event Action<StatusInfo> Status;
     public event Action<string, string, JsonNode> Error;
     public event Action<string> Kicked;
+    /// <summary>Сообщение от матрицы (роль назначена / освобождена техдиректором).</summary>
+    public event Action<string> Notice;
     public event Action<bool> ConnectedChanged;
     public event Action<uint, byte[], int> AudioReceived;
 
@@ -233,6 +235,14 @@ public sealed class ClientSession : IDisposable
             case "redirect":
                 _redirect = (string)m["host"];
                 conn.Close();
+                break;
+            case "assigned":
+                Notice?.Invoke((string)m["msg"]);
+                break;
+            case "released":
+                _autoRole = null;
+                _session = 0;
+                Notice?.Invoke((string)m["msg"]);
                 break;
             case "kicked":
                 _autoRole = null;

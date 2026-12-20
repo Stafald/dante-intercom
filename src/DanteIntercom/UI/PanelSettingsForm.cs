@@ -115,7 +115,18 @@ public sealed class PanelSettingsForm : Form
         Row(t, "Наушники:", _hp);
         Row(t, "", devRow);
         Row(t, "Буфер приёма, мс:", _buffer);
-        Row(t, "Адрес матрицы:", _server);
+        var srvRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+        _server.Width = 260;
+        var pick = new Button { Text = "Выбрать…", AutoSize = true };
+        pick.Click += (_, _) =>
+        {
+            using var f = new ServerPicker(_server.Text, Result.ServerPort);
+            if (f.ShowDialog(this) != DialogResult.OK) return;
+            _server.Text = f.Address;
+            Result.ServerPort = f.Port;
+        };
+        srvRow.Controls.Add(_server); srvRow.Controls.Add(pick);
+        Row(t, "Адрес матрицы (пусто — автопоиск):", srvRow);
         Row(t, "Имя этого компьютера:", _clientName);
 
         var hint = new Label

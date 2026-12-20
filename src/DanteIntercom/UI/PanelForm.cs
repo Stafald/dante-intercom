@@ -30,7 +30,9 @@ public sealed class PanelForm : Form
     private readonly LevelFader _micFader = new(), _masterFader = new();
     private readonly Label _status1 = new(), _title = new(), _version = new();
     private readonly LinkLabel _updateLink = new();
-    private readonly Button _btnSettings = new(), _btnClear = new(), _btnRole = new();
+    private readonly Button _btnSettings = new(), _btnClear = new(), _btnRole = new(), _btnServer = new();
+    private string _notice;
+    private long _noticeUntil;
     private RoleChooser _chooser;
 
     private readonly System.Windows.Forms.Timer _uiTimer = new() { Interval = 33 };
@@ -94,13 +96,16 @@ public sealed class PanelForm : Form
         _btnSettings.Click += (_, _) => OpenSettings();
         StyleButton(_btnRole, "Сменить роль");
         _btnRole.Click += (_, _) => ChangeRole();
-        top.Controls.AddRange(new Control[] { _title, _status1, _btnRole, _btnSettings });
+        StyleButton(_btnServer, "Сервер…");
+        _btnServer.Click += (_, _) => PickServer();
+        top.Controls.AddRange(new Control[] { _title, _status1, _btnServer, _btnRole, _btnSettings });
         top.Resize += (_, _) =>
         {
             _btnSettings.SetBounds(top.Width - 12 - 110, 10, 110, 32);
             _btnRole.SetBounds(_btnSettings.Left - 8 - 130, 10, 130, 32);
+            _btnServer.SetBounds(_btnRole.Left - 8 - 100, 10, 100, 32);
             _status1.Left = Math.Max(_title.Right + 24, 200);
-            _status1.Width = Math.Max(100, _btnRole.Left - 12 - _status1.Left);
+            _status1.Width = Math.Max(100, _btnServer.Left - 12 - _status1.Left);
         };
 
         var bar = new Panel { Dock = DockStyle.Bottom, Height = 24, BackColor = Theme.Panel };
@@ -199,7 +204,9 @@ public sealed class PanelForm : Form
         {
             _grid.Visible = false;
             _empty.Visible = true;
-            _empty.Text = p == null ? "Нет роли. Подключение к матрице…" : "У этой роли нет клавиш. Их назначает технический директор на матрице.";
+            _empty.Text = p == null ? (string.IsNullOrEmpty(_s.ServerAddress)
+                    ? "Нет роли. Поиск матрицы в сети…\nЧтобы указать адрес вручную, нажмите «Сервер…» вверху."
+                    : $"Нет роли. Подключение к {_s.ServerAddress}…\nСменить адрес — кнопка «Сервер…» вверху.") : "У этой роли нет клавиш. Их назначает технический директор на матрице.";
         }
         else
         {
@@ -359,8 +366,9 @@ public sealed class PanelForm : Form
             _stateDirty = true;
         });
         s.Status += st => Ui(() => ApplyStatus(st));
-        s.Kicked += msg => Ui(() => { _netText = msg; ShowPanel(null); UpdateStatus(); });
+        s.Kicked += msg => Ui(() => { ShowPanel(null); ShowNotice(msg); });
         s.Error += (code, msg, m) => Ui(() => OnServerError(code, msg, m));
+        s.Notice += msg => Ui(() => ShowNotice(msg));
         s.AudioReceived += (seq, buf, n) => _audio.OnRxPacket(seq, buf.AsSpan(Net.HeaderSize, Net.FrameSamples * 2));
         _session = s;
         s.Start();
@@ -411,6 +419,26 @@ public sealed class PanelForm : Form
             MessageBox.Show(this, msg, "Dante Intercom", MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 
+    private void ShowNotice(string msg)
+    {
+        _notice = msg;
+        _noticeUntil = Environment.TickCount64 + 15000;
+        System.Media.SystemSounds.Asterisk.Play();
+        UpdateStatus();
+    }
+
+    private void PickServer()
+    {
+        using var f = new ServerPicker(_s.ServerAddress, _s.ServerPort);
+        if (f.ShowDialog(this) != DialogResult.OK) return;
+        if (f.Address == _s.ServerAddress && f.Port == _s.ServerPort && _connected) return;
+        _s.ServerAddress = f.Address;
+        _s.ServerPort = f.Port;
+        _s.Save();
+        ClearAll();
+        StartSession();
+    }
+
     private void ChangeRole()
     {
         ClearAll();
@@ -439,6 +467,8 @@ public sealed class PanelForm : Form
     {
         var lines = new List<string>();
         bool bad = false;
+        bool notice = _notice != null && Environment.TickCount64 < _noticeUntil;
+        if (notice) lines.Add(_notice);
         if (_audioError != null) { lines.Add("Нет звука: " + _audioError.Replace("\n", " ")); bad = true; }
         if (_panel != null)
             lines.Add($"{_panel.Show} · {_session?.ServerText}" + (_audio.Running ? $" · {_audio.MicDescription} → {_audio.HeadphonesDescription}" : ""));
@@ -447,7 +477,8 @@ public sealed class PanelForm : Form
             lines.Add(_netText);
             if (!_connected && _netText != "Выберите роль") bad = bad || _netText.StartsWith("Нет связи") || _netText.StartsWith("Связь");
         }
-        _status1.ForeColor = bad ? Theme.Talk : Theme.TextDim;
+        if (lines.Count > 2) lines.RemoveRange(2, lines.Count - 2);
+        _status1.ForeColor = bad ? Theme.Talk : notice ? Theme.Incoming : Theme.TextDim;
         _status1.Text = string.Join("\n", lines);
     }
 
@@ -569,6 +600,7 @@ public sealed class PanelForm : Form
             if (Math.Abs(lv - _shownLevel[i]) > 0.0005f) { _shownLevel[i] = lv; _strips[i].Level = lv; _strips[i].Invalidate(); }
         }
         SendStateIfDirty();
+        if (_notice != null && Environment.TickCount64 >= _noticeUntil) { _notice = null; UpdateStatus(); }
     }
 
     // ===================== Обновления =====================

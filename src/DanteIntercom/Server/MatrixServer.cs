@@ -20,6 +20,7 @@ public sealed class Session
     public volatile IPEndPoint Udp;
     public long LastMsgTick = Environment.TickCount64;
     public bool LoggedIn;
+    public bool Hello;
 
     // Панель
     public int PanelRev;
@@ -667,6 +668,7 @@ public sealed class MatrixServer : IDisposable
 
             case "hello":
                 s.ClientName = (string)m["client"] ?? "";
+                s.Hello = true;
                 s.Version = (string)m["version"] ?? "";
                 if ((int?)m["proto"] != Net.ProtocolVersion)
                 {
@@ -718,35 +720,74 @@ public sealed class MatrixServer : IDisposable
 
     private void HandleLogin(Session s, string roleId, bool force)
     {
+        var err = DoLogin(s, roleId, force, false);
+        if (err == "norole") s.Conn.Send(new { t = "error", code = "norole", msg = "Такой роли нет в профиле шоу." });
+    }
+
+    /// <summary>Вход сессии в роль. Возвращает null, "norole" или "busy:имя ПК".</summary>
+    private string DoLogin(Session s, string roleId, bool force, bool byMatrix)
+    {
         Session old = null;
+        string roleName;
         lock (_lock)
         {
-            if (!_cfg.Roles.Any(r => r.Id == roleId))
-            {
-                s.Conn.Send(new { t = "error", code = "norole", msg = "Такой роли нет в профиле шоу." });
-                return;
-            }
+            var role = _cfg.Roles.FirstOrDefault(r => r.Id == roleId);
+            if (role == null) return "norole";
+            roleName = role.Name;
             old = _sessions.Values.FirstOrDefault(x => x.LoggedIn && x.RoleId == roleId && x != s);
             if (old != null && !force)
             {
-                s.Conn.Send(new { t = "error", code = "busy", role = roleId, by = old.ClientName,
-                    msg = $"Роль уже занята ({old.ClientName})." });
-                return;
+                if (!byMatrix)
+                    s.Conn.Send(new { t = "error", code = "busy", role = roleId, by = old.ClientName,
+                        msg = $"Роль уже занята ({old.ClientName})." });
+                return "busy:" + old.ClientName;
             }
             s.RoleId = roleId;
             s.LoggedIn = true;
             s.LastCaller = -1;
             s.PrevHeard.Clear();
+            if (byMatrix) s.Conn.Send(new { t = "assigned", msg = $"Техдиректор назначил этому компьютеру роль «{role.Name}»." });
             s.Conn.Send(new { t = "welcome", session = s.Id, udpPort = _cfg.Server.Port });
             SendPanel(s);
         }
         if (old != null)
         {
-            old.Conn.Send(new { t = "kicked", msg = $"Роль забрал другой компьютер ({s.ClientName})." });
+            old.Conn.Send(new { t = "kicked", msg = byMatrix
+                ? $"Техдиректор передал роль «{roleName}» другому компьютеру ({s.ClientName})."
+                : $"Роль забрал другой компьютер ({s.ClientName})." });
             old.Conn.Close();
         }
-        Log?.Invoke($"Подключился: {NameOfRole(roleId)} ({s.ClientName}, {s.Conn.Remote?.Address})");
+        Log?.Invoke((byMatrix ? "Назначена роль: " : "Подключился: ") + $"{roleName} ({s.ClientName}, {s.Conn.Remote?.Address})");
         RebuildRoute();
+        Changed?.Invoke();
+        return null;
+    }
+
+    /// <summary>Сменить роль подключённого компьютера с матрицы. Возвращает текст ошибки или null.</summary>
+    public string AssignRole(ushort sessionId, string roleId, bool force)
+    {
+        Session s;
+        lock (_lock) _sessions.TryGetValue(sessionId, out s);
+        if (s == null || !s.Hello) return "Компьютер уже отключился.";
+        if (s.LoggedIn && s.RoleId == roleId) return null;
+        var r = DoLogin(s, roleId, force, true);
+        if (r == null) return null;
+        if (r == "norole") return "Такой роли нет в профиле шоу (сначала нажмите «Применить»).";
+        return r; // busy:имя
+    }
+
+    /// <summary>Освободить роль: компьютер остаётся на связи и видит выбор роли.</summary>
+    public void ReleaseRole(ushort sessionId)
+    {
+        Session s;
+        lock (_lock) _sessions.TryGetValue(sessionId, out s);
+        if (s == null || !s.LoggedIn) return;
+        string name = NameOfRole(s.RoleId);
+        lock (_lock) { s.LoggedIn = false; s.RoleId = ""; }
+        s.Conn.Send(new { t = "released", msg = $"Техдиректор освободил роль «{name}». Выберите роль." });
+        RebuildRoute();
+        SendRoles(s);
+        Log?.Invoke($"Роль освобождена: {name} ({s.ClientName})");
         Changed?.Invoke();
     }
 
@@ -1059,25 +1100,32 @@ public sealed class MatrixServer : IDisposable
 
     // ===================== Для интерфейса матрицы =====================
 
-    public sealed record OnlineInfo(string Role, string Client, string Address, string Version, string TalkingTo, float Level);
+    public sealed record OnlineInfo(ushort SessionId, string RoleId, string Role, string Client, string Address, string Version, string TalkingTo, float Level);
 
     public List<OnlineInfo> GetOnline()
     {
         var list = new List<OnlineInfo>();
         lock (_lock)
         {
-            foreach (var s in _sessions.Values.Where(x => x.LoggedIn).OrderBy(x => _cfg.Roles.FindIndex(r => r.Id == x.RoleId)))
+            foreach (var s in _sessions.Values.Where(x => x.Hello)
+                         .OrderBy(x => x.LoggedIn ? _cfg.Roles.FindIndex(r => r.Id == x.RoleId) : int.MaxValue).ThenBy(x => x.ClientName))
             {
                 var talking = new List<string>();
-                for (int k = 0; k < s.Keys.Count && k < s.Talk.Length; k++) if (s.Talk[k]) talking.Add(_cfg.NameOf(s.Keys[k].Target));
-                if (s.Reply && s.ReplyTarget >= 0 && s.ReplyTarget < _eps.Length) talking.Add("↩ " + _eps[s.ReplyTarget].Name);
-                float lvl = s.InPeak; s.InPeak = 0;
-                list.Add(new OnlineInfo(_cfg.NameOf(s.RoleId), s.ClientName, s.Conn.Remote?.Address?.ToString() ?? "",
-                    s.Version, string.Join(", ", talking), lvl));
+                float lvl = 0;
+                if (s.LoggedIn)
+                {
+                    for (int k = 0; k < s.Keys.Count && k < s.Talk.Length; k++) if (s.Talk[k]) talking.Add(_cfg.NameOf(s.Keys[k].Target));
+                    if (s.Reply && s.ReplyTarget >= 0 && s.ReplyTarget < _eps.Length) talking.Add("↩ " + _eps[s.ReplyTarget].Name);
+                    lvl = s.InPeak; s.InPeak = 0;
+                }
+                list.Add(new OnlineInfo(s.Id, s.LoggedIn ? s.RoleId : "", s.LoggedIn ? _cfg.NameOf(s.RoleId) : "— выбирает роль —",
+                    s.ClientName, s.Conn.Remote?.Address?.ToString() ?? "", s.Version, string.Join(", ", talking), lvl));
             }
         }
         return list;
     }
+
+    public int OnlineCount { get { lock (_lock) return _sessions.Values.Count(x => x.LoggedIn); } }
 
     public bool GatewayRunning => _gateway.Running;
 }

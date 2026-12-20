@@ -179,11 +179,22 @@ public sealed class MatrixForm : Form
         _online.Columns["Talk"].FillWeight = 180;
         _online.Columns["Ver"].FillWeight = 50;
         _online.Columns["Lvl"].FillWeight = 50;
+        _online.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0) AssignSelected(); };
+        var menu = new ContextMenuStrip();
+        menu.Items.Add("Назначить роль…", null, (_, _) => AssignSelected());
+        menu.Items.Add("Освободить роль", null, (_, _) => ReleaseSelected());
+        _online.ContextMenuStrip = menu;
+        _online.CellMouseDown += (_, e) =>
+        {
+            if (e.Button == MouseButtons.Right && e.RowIndex >= 0) _online.CurrentCell = _online.Rows[e.RowIndex].Cells[Math.Max(0, e.ColumnIndex)];
+        };
         page.Controls.Add(_online);
+        page.Controls.Add(Buttons(Btn("Назначить роль…", (_, _) => AssignSelected()), Btn("Освободить роль", (_, _) => ReleaseSelected())));
         page.Controls.Add(new Label
         {
             Dock = DockStyle.Top, Height = 40, ForeColor = Color.DimGray,
-            Text = "Подключённые панели. Панели находят матрицу в этой подсети сами — достаточно запустить программу на ПК оператора и выбрать роль.",
+            Text = "Подключённые панели. Панели находят матрицу в этой подсети сами. Выберите компьютер и нажмите «Назначить роль…», " +
+                   "чтобы сменить ему роль (двойной щелчок или правая кнопка мыши — то же самое).",
         });
         return page;
     }
@@ -738,7 +749,7 @@ public sealed class MatrixForm : Form
         var cfg = _server.Config;
         string role = cfg.Server.Role == ServerRole.Primary ? "основной" : (_server.Active ? "резервный — АКТИВЕН" : "резервный — в ожидании");
         string run = _server.Running ? "работает" : "остановлен";
-        int online = _server.GetOnline().Count;
+        int online = _server.OnlineCount;
         _lblStatus.Text = $"Шоу «{cfg.ShowName}» · матрица {run} ({role}) · панелей онлайн: {online}\n" +
                           $"Адреса этого ПК: {Net.LocalAddresses()} · порт {cfg.Server.Port}";
         _lblDante.Text = "Dante-шлюз: " + _server.DanteStatus + (string.IsNullOrEmpty(_server.ActiveServerHint) ? "" : $" · активный сервер: {_server.ActiveServerHint}");
@@ -748,6 +759,8 @@ public sealed class MatrixForm : Form
     {
         // онлайн
         var list = _server.GetOnline();
+        var selId = SelectedOnline()?.SessionId;
+        int selCol = _online.CurrentCell?.ColumnIndex ?? 0;
         _online.SuspendLayout();
         while (_online.Rows.Count < list.Count) _online.Rows.Add();
         while (_online.Rows.Count > list.Count) _online.Rows.RemoveAt(_online.Rows.Count - 1);
@@ -755,7 +768,14 @@ public sealed class MatrixForm : Form
         {
             var o = list[i];
             var r = _online.Rows[i];
+            r.Tag = o;
             r.SetValues(o.Role, o.Client, o.Address, o.Version, o.TalkingTo, Db(o.Level));
+            r.DefaultCellStyle.ForeColor = string.IsNullOrEmpty(o.RoleId) ? Color.DarkOrange : Color.Empty;
+        }
+        if (selId != null)
+        {
+            int idx = list.FindIndex(o => o.SessionId == selId);
+            if (idx >= 0 && _online.CurrentCell?.RowIndex != idx) _online.CurrentCell = _online.Rows[idx].Cells[selCol];
         }
         _online.ResumeLayout();
 
@@ -773,6 +793,59 @@ public sealed class MatrixForm : Form
             finally { _loading = was; }
         }
         UpdateStatus();
+    }
+
+    private MatrixServer.OnlineInfo SelectedOnline() =>
+        _online.CurrentCell != null && _online.CurrentCell.RowIndex < _online.Rows.Count
+            ? _online.Rows[_online.CurrentCell.RowIndex].Tag as MatrixServer.OnlineInfo : null;
+
+    private void AssignSelected()
+    {
+        var o = SelectedOnline();
+        if (o == null) { MessageBox.Show(this, "Выберите компьютер в списке.", "Назначить роль", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+        var cfg = _server.Config;
+        var online = _server.GetOnline();
+        using var f = new Form
+        {
+            Text = "Назначить роль", FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent,
+            ClientSize = new Size(400, 360), MinimizeBox = false, MaximizeBox = false, ShowInTaskbar = false,
+        };
+        var lbl = new Label { Text = $"Компьютер: {o.Client} ({o.Address})\nСейчас: {o.Role}", Left = 12, Top = 10, Width = 376, Height = 40 };
+        var lb = new ListBox { Left = 12, Top = 54, Width = 376, Height = 250, IntegralHeight = false };
+        foreach (var r in cfg.Roles)
+        {
+            var by = online.FirstOrDefault(x => x.RoleId == r.Id && x.SessionId != o.SessionId);
+            lb.Items.Add(new Item(r.Id, r.Id == o.RoleId ? $"{r.Name}   (текущая)" : by != null ? $"{r.Name}   (занято: {by.Client})" : r.Name));
+        }
+        int cur = cfg.Roles.FindIndex(r => r.Id == o.RoleId);
+        lb.SelectedIndex = cfg.Roles.Count == 0 ? -1 : Math.Max(0, cur);
+        var ok = new Button { Text = "Назначить", DialogResult = DialogResult.OK, Left = 212, Top = 316, Width = 85, Height = 30 };
+        var cancel = new Button { Text = "Отмена", DialogResult = DialogResult.Cancel, Left = 303, Top = 316, Width = 85, Height = 30 };
+        lb.DoubleClick += (_, _) => { f.DialogResult = DialogResult.OK; f.Close(); };
+        f.Controls.AddRange(new Control[] { lbl, lb, ok, cancel });
+        f.AcceptButton = ok; f.CancelButton = cancel;
+        if (f.ShowDialog(this) != DialogResult.OK || lb.SelectedItem is not Item it) return;
+
+        var err = _server.AssignRole(o.SessionId, it.Id, false);
+        if (err != null && err.StartsWith("busy:"))
+        {
+            var who = err[5..];
+            if (MessageBox.Show(this, $"Роль «{cfg.NameOf(it.Id)}» сейчас занята ({who}).\nЗабрать её у {who}? Тот компьютер увидит выбор роли.",
+                    "Роль занята", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            err = _server.AssignRole(o.SessionId, it.Id, true);
+        }
+        if (err != null) MessageBox.Show(this, err, "Назначить роль", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        Tick();
+    }
+
+    private void ReleaseSelected()
+    {
+        var o = SelectedOnline();
+        if (o == null || string.IsNullOrEmpty(o.RoleId)) return;
+        if (MessageBox.Show(this, $"Освободить роль «{o.Role}» у компьютера {o.Client}?\nОн останется на связи и увидит выбор роли.",
+                "Освободить роль", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        _server.ReleaseRole(o.SessionId);
+        Tick();
     }
 
     private static string Db(float v) => v <= 0.00003f ? "−∞" : (20 * MathF.Log10(v)).ToString("0") + " dB";
