@@ -128,7 +128,8 @@ public sealed class MatrixServer : IDisposable
     private CancellationTokenSource _cts;
 
     // ---------- Звук ----------
-    private readonly DanteGateway _gateway = new();
+    private readonly IDanteGateway _asioGateway = new DanteGateway(), _wdmGateway = new WdmGateway();
+    private volatile IDanteGateway _gateway;
     private readonly object _mixLock = new();
     private Thread _clockThread;
     private volatile bool _gatewayClock;
@@ -157,13 +158,16 @@ public sealed class MatrixServer : IDisposable
     public MatrixServer(ShowConfig cfg)
     {
         _cfg = cfg;
-        _gateway.Block = frames => MixBlock(frames, true);
-        _gateway.Fault += msg =>
+        _gateway = _asioGateway;
+        _asioGateway.Block = frames => MixBlock(frames, true);
+        void OnFault(string msg)
         {
             DanteStatus = "ошибка: " + msg;
             Log?.Invoke("Dante: " + msg);
             _ = Task.Run(async () => { await Task.Delay(500); StopGateway(); await Task.Delay(2500); RestartGatewayIfNeeded(); });
-        };
+        }
+        _asioGateway.Fault += OnFault;
+        _wdmGateway.Fault += OnFault;
     }
 
     // ===================== Запуск / остановка =====================
@@ -200,7 +204,7 @@ public sealed class MatrixServer : IDisposable
         _statusTimer = new System.Threading.Timer(_ => StatusTick(), null, 50, 50);
 
         RestartGatewayIfNeeded();
-        Log?.Invoke($"Матрица запущена: порт {s.Port}, {(s.Role == ServerRole.Primary ? "основной" : "резервный")} сервер. Адреса: {Net.LocalAddresses()}");
+        Log?.Invoke($"Сервер запущен: порт {s.Port}, {(s.Role == ServerRole.Primary ? "основной" : "резервный")}. Адреса: {Net.LocalAddresses()}");
         Changed?.Invoke();
     }
 
@@ -235,7 +239,7 @@ public sealed class MatrixServer : IDisposable
         {
             var old = _cfg;
             restartNet = old.Server.Port != cfg.Server.Port || old.Server.Role != cfg.Server.Role;
-            restartDante = old.Server.DanteEnabled != cfg.Server.DanteEnabled || old.Server.AsioDriver != cfg.Server.AsioDriver ||
+            restartDante = old.Server.DanteEnabled != cfg.Server.DanteEnabled || old.Server.AsioDriver != cfg.Server.AsioDriver || old.Server.DanteApi != cfg.Server.DanteApi ||
                            old.Server.DanteOnBackup != cfg.Server.DanteOnBackup ||
                            string.Join(";", old.DantePorts.Select(p => $"{p.Id}:{p.In}:{p.Out}")) !=
                            string.Join(";", cfg.DantePorts.Select(p => $"{p.Id}:{p.In}:{p.Out}"));
@@ -245,7 +249,7 @@ public sealed class MatrixServer : IDisposable
         }
         try { cfg.Save(); } catch (Exception ex) { Log?.Invoke("Не удалось сохранить профиль: " + ex.Message); }
 
-        if (restartNet && Running) { Log?.Invoke("Порт или роль сервера изменились — перезапуск матрицы."); Start(); return; }
+        if (restartNet && Running) { Log?.Invoke("Порт или роль сервера изменились — перезапуск сервера."); Start(); return; }
         if (restartDante) { StopGateway(); }
         RebuildEndpoints();
         lock (_lock)
@@ -435,8 +439,11 @@ public sealed class MatrixServer : IDisposable
             for (int i = 0; i < E; i++) if (_src[i].Length < frames) _src[i] = new float[frames * 2];
 
             long now = Environment.TickCount64;
-            var danteIn = fromGateway ? _gateway.PortIn : null;
-            var danteOut = fromGateway ? _gateway.PortOut : null;
+            var gw = _gateway;
+            bool pull = !fromGateway && !gw.OwnsClock && gw.Running; // WDM: блоки тактирует таймер сервера
+            if (pull) gw.BeginBlock(frames);
+            var danteIn = fromGateway || pull ? gw.PortIn : null;
+            var danteOut = fromGateway || pull ? gw.PortOut : null;
 
             // ---- Источники ----
             for (int s = 0; s < E; s++)
@@ -532,6 +539,7 @@ public sealed class MatrixServer : IDisposable
                     bool used = route.Endpoints.Any(e => e.DanteIndex == p && e.Dante.Out > 0);
                     if (!used) Array.Clear(danteOut[p], 0, Math.Min(frames, danteOut[p].Length));
                 }
+            if (pull) gw.EndBlock(frames);
         }
     }
 
@@ -599,15 +607,17 @@ public sealed class MatrixServer : IDisposable
         if (_gateway.Running) return;
         try
         {
-            // ASIO требует STA-поток
+            // ASIO требует STA-поток, а WASAPI (WDM) — MTA: его объекты используются из потоков захвата и вывода
             Exception err = null;
-            var th = new Thread(() => { try { _gateway.Start(s.AsioDriver, cfg.DantePorts); } catch (Exception ex) { err = ex; } });
-            th.SetApartmentState(ApartmentState.STA);
+            var gw = s.DanteApi == DanteApi.Wdm ? _wdmGateway : _asioGateway;
+            _gateway = gw;
+            var th = new Thread(() => { try { gw.Start(s.AsioDriver, cfg.DantePorts); } catch (Exception ex) { err = ex; } });
+            th.SetApartmentState(gw.OwnsClock ? ApartmentState.STA : ApartmentState.MTA);
             th.Start(); th.Join();
             if (err != null) throw err;
-            _gatewayClock = true;
-            DanteStatus = $"работает: {_gateway.DriverName}, буфер {_gateway.BufferSize}";
-            Log?.Invoke("Dante-шлюз запущен: " + _gateway.DriverName);
+            _gatewayClock = gw.OwnsClock;
+            DanteStatus = "работает: " + gw.Description;
+            Log?.Invoke("Dante-шлюз запущен: " + gw.Description);
         }
         catch (Exception ex)
         {
@@ -624,8 +634,9 @@ public sealed class MatrixServer : IDisposable
         _gatewayClock = false;
         if (_gateway.Running)
         {
-            var th = new Thread(() => _gateway.Stop());
-            th.SetApartmentState(ApartmentState.STA);
+            var gw = _gateway;
+            var th = new Thread(() => gw.Stop());
+            th.SetApartmentState(gw.OwnsClock ? ApartmentState.STA : ApartmentState.MTA);
             th.Start(); th.Join();
         }
         RebuildRoute();

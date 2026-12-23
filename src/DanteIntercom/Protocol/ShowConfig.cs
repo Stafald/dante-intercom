@@ -58,6 +58,9 @@ public sealed class DantePortDef
 
 public enum ServerRole { Primary, Backup }
 
+/// <summary>Как шлюз подключается к Dante Virtual Soundcard.</summary>
+public enum DanteApi { Asio, Wdm }
+
 public sealed class ServerSettings
 {
     public string Name { get; set; } = Environment.MachineName;
@@ -69,6 +72,7 @@ public sealed class ServerSettings
     public int JitterMs { get; set; } = 20;
 
     public bool DanteEnabled { get; set; } = false;
+    public DanteApi DanteApi { get; set; } = DanteApi.Asio;
     public string AsioDriver { get; set; } = "";
     /// <summary>Включать Dante-шлюз на резервном сервере, когда он стал активным.</summary>
     public bool DanteOnBackup { get; set; } = false;

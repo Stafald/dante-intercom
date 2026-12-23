@@ -45,7 +45,7 @@ public sealed class PanelSettingsForm : Form
         _checkUpdates = checkUpdates;
         AutoScaleDimensions = new SizeF(96F, 96F);
         AutoScaleMode = AutoScaleMode.Dpi;
-        Text = "Настройки панели — Dante Intercom";
+        Text = "Настройки клиента — Dante Intercom";
         Font = new Font("Segoe UI", 9.5f);
         StartPosition = FormStartPosition.CenterParent;
         FormBorderStyle = FormBorderStyle.Sizable;
@@ -128,15 +128,15 @@ public sealed class PanelSettingsForm : Form
             Result.ServerPort = f.Port;
         };
         srvRow.Controls.Add(_server); srvRow.Controls.Add(pick);
-        Row(t, "Адрес матрицы (пусто — автопоиск):", srvRow);
+        Row(t, "Адрес сервера (пусто — автопоиск):", srvRow);
         Row(t, "Имя этого компьютера:", _clientName);
 
         var hint = new Label
         {
             AutoSize = false, Dock = DockStyle.Top, Height = 110, Padding = new Padding(14, 4, 14, 4), ForeColor = Color.DimGray,
-            Text = "Адрес матрицы: оставьте пустым — панель сама найдёт матрицу в этой подсети. " +
+            Text = "Адрес сервера: оставьте пустым — клиент сам найдёт сервер в этой подсети. " +
                    "Можно указать IP или имя ПК (например 192.168.1.10 или 192.168.1.10:7300).\n" +
-                   "Имя компьютера видно техническому директору на матрице.\n" +
+                   "Имя компьютера видно техническому директору на сервере.\n" +
                    "Буфер: меньше — ниже задержка, больше — устойчивее к щелчкам при плохой сети.",
         };
         page.Controls.Add(hint);
@@ -156,7 +156,7 @@ public sealed class PanelSettingsForm : Form
         _grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
         _grid.BackgroundColor = SystemColors.Window;
         _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Num", HeaderText = "№", ReadOnly = true, FillWeight = 12 });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Name", HeaderText = "Клавиша панели", FillWeight = 40, ReadOnly = true });
+        _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Name", HeaderText = "Клавиша", FillWeight = 40, ReadOnly = true });
         _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Key", HeaderText = "Горячая клавиша", ReadOnly = true, FillWeight = 40 });
         _grid.Columns.Add(new DataGridViewButtonColumn { Name = "Assign", HeaderText = "", Text = "Назначить", UseColumnTextForButtonValue = true, FillWeight = 22 });
         _grid.Columns.Add(new DataGridViewButtonColumn { Name = "Clear", HeaderText = "", Text = "Очистить", UseColumnTextForButtonValue = true, FillWeight = 20 });
@@ -210,7 +210,7 @@ public sealed class PanelSettingsForm : Form
             if (saved != null) { SavedMode = saved; Result.Mode = saved; }
             if (relaunch != null) { RelaunchMode = relaunch; DialogResult = DialogResult.Cancel; Close(); }
         };
-        Row(t, "Режим: панель оператора", mode);
+        Row(t, "Режим: клиент", mode);
         page.Controls.Add(t);
         return page;
     }

@@ -5,7 +5,7 @@ namespace DanteIntercom.UI;
 /// <summary>Выбор матрицы: автопоиск в подсети или адрес вручную (с подсказкой из найденных серверов).</summary>
 public sealed class ServerPicker : Form
 {
-    private readonly RadioButton _auto = new() { Text = "Искать матрицу в сети автоматически", AutoSize = true };
+    private readonly RadioButton _auto = new() { Text = "Искать сервер в сети автоматически", AutoSize = true };
     private readonly RadioButton _manual = new() { Text = "Подключаться к адресу:", AutoSize = true };
     private readonly TextBox _addr = new() { Width = 250 };
     private readonly NumericUpDown _port = new() { Minimum = 1025, Maximum = 65000, Width = 90 };
@@ -20,7 +20,7 @@ public sealed class ServerPicker : Form
     {
         AutoScaleDimensions = new SizeF(96F, 96F);
         AutoScaleMode = AutoScaleMode.Dpi;
-        Text = "Подключение к матрице";
+        Text = "Подключение к серверу";
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterParent;
         MinimizeBox = false; MaximizeBox = false; ShowInTaskbar = false;
@@ -30,13 +30,13 @@ public sealed class ServerPicker : Form
         _auto.Location = new Point(14, 14);
         var portLbl = new Label { Text = "Порт системы:", AutoSize = true, Location = new Point(34, 44) };
         _port.Location = new Point(140, 41);
-        var portHint = new Label { Text = "по умолчанию 7300; другой порт — если в сети несколько систем", AutoSize = true, ForeColor = Color.DimGray, Location = new Point(238, 44) };
+        var portHint = new Label { Text = "обычно 7300; другой — если систем несколько", AutoSize = true, ForeColor = Color.DimGray, Location = new Point(238, 44) };
         _manual.Location = new Point(14, 78);
         _addr.Location = new Point(34, 104);
         _addr.Width = 300;
         var addrHint = new Label { Text = "IP или имя ПК, можно с портом: 192.168.1.10 или 192.168.1.10:7300", AutoSize = true, ForeColor = Color.DimGray, Location = new Point(34, 132) };
 
-        var foundLbl = new Label { Text = "Найденные матрицы (щелчок — подставить адрес):", AutoSize = true, Location = new Point(14, 164) };
+        var foundLbl = new Label { Text = "Найденные серверы (щелчок — подставить адрес):", AutoSize = true, Location = new Point(14, 164) };
         _found.SetBounds(14, 188, 572, 190);
         _found.Columns.Add("Сервер", 140);
         _found.Columns.Add("Шоу", 140);
@@ -69,7 +69,7 @@ public sealed class ServerPicker : Form
         {
             if (_manual.Checked && string.IsNullOrWhiteSpace(_addr.Text))
             {
-                MessageBox.Show(this, "Введите адрес матрицы или выберите автопоиск.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, "Введите адрес сервера или выберите автопоиск.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
                 DialogResult = DialogResult.None;
                 return;
             }

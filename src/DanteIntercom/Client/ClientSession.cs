@@ -115,7 +115,7 @@ public sealed class ClientSession : IDisposable
                 }
                 else
                 {
-                    StateText?.Invoke("Поиск матрицы в сети…");
+                    StateText?.Invoke("Поиск сервера в сети…");
                     var list = await Discovery.FindServersAsync(_port, 800, ct);
                     var best = Discovery.PickBest(list);
                     if (best != null) { addr = best.Address; port = best.Port; name = $"{best.Name} ({best.Address})"; }
@@ -125,7 +125,7 @@ public sealed class ClientSession : IDisposable
 
             if (addr == null)
             {
-                StateText?.Invoke(string.IsNullOrEmpty(_manual) ? "Матрица не найдена. Повторный поиск…" : $"Нет связи с {_manual}. Повтор…");
+                StateText?.Invoke(string.IsNullOrEmpty(_manual) ? "Сервер не найден. Повторный поиск…" : $"Нет связи с {_manual}. Повтор…");
                 try { await Task.Delay(1500, ct); } catch { break; }
                 continue;
             }
@@ -137,7 +137,7 @@ public sealed class ClientSession : IDisposable
             if (_conn != null) { _conn = null; }
             ConnectedChanged?.Invoke(false);
             if (ct.IsCancellationRequested) break;
-            StateText?.Invoke("Связь с матрицей потеряна. Переподключение…");
+            StateText?.Invoke("Связь с сервером потеряна. Переподключение…");
             try { await Task.Delay(700, ct); } catch { break; }
         }
     }

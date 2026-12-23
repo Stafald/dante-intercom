@@ -4,11 +4,28 @@ using NAudio.Wave;
 
 namespace DanteIntercom.Server;
 
+/// <summary>Общий вид шлюза: ASIO (драйвер сам тактирует микшер) или WDM (тактирует таймер сервера).</summary>
+public interface IDanteGateway : IDisposable
+{
+    float[][] PortIn { get; }
+    float[][] PortOut { get; }
+    /// <summary>true — шлюз сам вызывает Block на каждый буфер; false — сервер вызывает BeginBlock/EndBlock.</summary>
+    bool OwnsClock { get; }
+    Action<int> Block { get; set; }
+    event Action<string> Fault;
+    bool Running { get; }
+    string Description { get; }
+    void Start(string driver, IReadOnlyList<DantePortDef> ports);
+    void BeginBlock(int frames);
+    void EndBlock(int frames);
+    void Stop();
+}
+
 /// <summary>
-/// Dante-шлюз матрицы: до 16 портов через ASIO-драйвер Dante Virtual Soundcard.
-/// Цикл ASIO является главными часами матрицы, пока шлюз работает (звук синхронен сети Dante).
+/// Dante-шлюз сервера: до 16 портов через ASIO-драйвер Dante Virtual Soundcard.
+/// Цикл ASIO является главными часами сервера, пока шлюз работает (звук синхронен сети Dante).
 /// </summary>
-public sealed class DanteGateway : IDisposable
+public sealed class DanteGateway : IDanteGateway
 {
     private AsioOut _asio;
     private int _inOffset, _inCount, _outOffset, _outCount;
@@ -18,7 +35,11 @@ public sealed class DanteGateway : IDisposable
     public float[][] PortOut { get; private set; } = Array.Empty<float[]>();
 
     /// <summary>Вызывается в потоке драйвера на каждый буфер: (кадров). Должен заполнить PortOut.</summary>
-    public Action<int> Block;
+    public Action<int> Block { get; set; }
+    public bool OwnsClock => true;
+    public string Description => $"ASIO, {DriverName}, буфер {BufferSize}";
+    public void BeginBlock(int frames) { }
+    public void EndBlock(int frames) { }
     public event Action<string> Fault;
 
     public bool Running { get; private set; }
@@ -30,7 +51,7 @@ public sealed class DanteGateway : IDisposable
         Stop();
         var driver = Audio.AudioEngine.PickDanteDriver(preferredDriver);
         if (string.IsNullOrEmpty(driver))
-            throw new InvalidOperationException("ASIO-драйвер Dante Virtual Soundcard не найден. Запустите DVS в режиме ASIO.");
+            throw new InvalidOperationException("ASIO-драйвер Dante Virtual Soundcard не найден. Запустите DVS в режиме ASIO или выберите подключение WDM.");
 
         int n = ports.Count;
         _portIn = ports.Select(p => p.In).ToArray();

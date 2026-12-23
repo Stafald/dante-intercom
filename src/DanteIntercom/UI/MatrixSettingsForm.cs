@@ -10,7 +10,7 @@ public sealed class MatrixSettingsForm : Form
     private readonly AppSettings _s;
     private readonly Func<Task<string>> _checkUpdates;
     private readonly CheckBox _autoUpd = new() { AutoSize = true, Text = "Проверять обновления автоматически (установка — только по вашей команде)" };
-    private readonly CheckBox _onTop = new() { AutoSize = true, Text = "Окно матрицы поверх всех окон" };
+    private readonly CheckBox _onTop = new() { AutoSize = true, Text = "Окно сервера поверх всех окон" };
     private readonly TextBox _token = new() { Width = 360, UseSystemPasswordChar = true };
     private readonly Label _updStatus = new() { AutoSize = true, ForeColor = Color.DimGray };
     private readonly Label _fwStatus = new() { AutoSize = true };
@@ -24,7 +24,7 @@ public sealed class MatrixSettingsForm : Form
         _checkUpdates = checkUpdates;
         AutoScaleDimensions = new SizeF(96F, 96F);
         AutoScaleMode = AutoScaleMode.Dpi;
-        Text = "Настройки программы — матрица";
+        Text = "Настройки программы — сервер";
         Font = new Font("Segoe UI", 9.5f);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterParent;
@@ -48,11 +48,11 @@ public sealed class MatrixSettingsForm : Form
             Line(new Label { AutoSize = true, Text = "Токен GitHub (нужен только для приватного репозитория):", Margin = new Padding(3, 7, 3, 3) }),
             _token,
             Line(check, _updStatus),
-            Hint("Найденное обновление скачивается в фоне. Ссылка «Установить и перезапустить матрицу» появится вверху окна; " +
-                 "панели потеряют связь на несколько секунд и переподключатся сами.")));
+            Hint("Найденное обновление скачивается в фоне. Ссылка «Установить и перезапустить сервер» появится вверху окна; " +
+                 "клиенты потеряют связь на несколько секунд и переподключатся сами.")));
 
         // ---- Брандмауэр ----
-        var fwBtn = Btn("Разрешить подключения панелей…");
+        var fwBtn = Btn("Разрешить подключения клиентов…");
         fwBtn.Click += async (_, _) =>
         {
             fwBtn.Enabled = false;
@@ -65,8 +65,8 @@ public sealed class MatrixSettingsForm : Form
             finally { fwBtn.Enabled = true; }
         };
         root.Controls.Add(Group("Брандмауэр Windows",
-            Hint("Матрица принимает подключения панелей по сети. Брандмауэр Windows по умолчанию может их блокировать, и тогда панели " +
-                 "не найдут матрицу. Кнопка добавляет разрешающее правило для этой программы (один раз на этом ПК, Windows попросит права администратора)."),
+            Hint("Сервер принимает подключения клиентов по сети. Брандмауэр Windows по умолчанию может их блокировать, и тогда клиенты " +
+                 "не найдут сервер. Кнопка добавляет разрешающее правило для этой программы (один раз на этом ПК, Windows попросит права администратора)."),
             _fwStatus,
             fwBtn));
 
@@ -77,7 +77,7 @@ public sealed class MatrixSettingsForm : Form
         mode.Click += (_, _) => { SwitchModeRequested = true; Save(); DialogResult = DialogResult.OK; Close(); };
         root.Controls.Add(Group("Окно и запуск",
             _onTop,
-            new Label { AutoSize = true, Text = "Режим запуска: матрица (сервер).", Margin = new Padding(3, 8, 3, 3) },
+            new Label { AutoSize = true, Text = "Режим запуска: сервер.", Margin = new Padding(3, 8, 3, 3) },
             Line(mode, folder)));
 
         // ---- Кнопки ----
@@ -119,7 +119,7 @@ public sealed class MatrixSettingsForm : Form
         _fwStatus.Text = ok switch
         {
             true => "Правило «Dante Intercom» есть — подключения разрешены.",
-            false => "Правила нет — панели с других ПК могут не подключиться.",
+            false => "Правила нет — клиенты с других ПК могут не подключиться.",
             _ => "Не удалось проверить правило.",
         };
         _fwStatus.ForeColor = ok switch { true => Color.ForestGreen, false => Color.Firebrick, _ => Color.DimGray };

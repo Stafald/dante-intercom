@@ -47,7 +47,7 @@ public sealed class PanelForm : Form
     public PanelForm()
     {
         _s = AppSettings.Load();
-        Text = $"Dante Intercom — панель {Updater.CurrentVersion}";
+        Text = $"Dante Intercom — клиент {Updater.CurrentVersion}";
         BackColor = Theme.Back;
         ForeColor = Theme.Text;
         Font = new Font("Segoe UI", 9f);
@@ -201,10 +201,10 @@ public sealed class PanelForm : Form
             _grid.Visible = false;
             _empty.Visible = true;
             _empty.Text = p == null && _connected
-                    ? $"Роль не назначена.\nРоль назначает технический директор на матрице (вкладка «Онлайн»).\nИмя этого компьютера: {_s.ClientName}"
+                    ? $"Роль не назначена.\nРоль назначает технический директор на сервере (вкладка «Онлайн»).\nИмя этого компьютера: {_s.ClientName}"
                 : p == null ? (string.IsNullOrEmpty(_s.ServerAddress)
-                    ? "Поиск матрицы в сети…\nЧтобы указать адрес вручную, нажмите «Сервер…» вверху."
-                    : $"Подключение к {_s.ServerAddress}…\nСменить адрес — кнопка «Сервер…» вверху.") : "У этой роли нет клавиш. Их назначает технический директор на матрице.";
+                    ? "Поиск сервера в сети…\nЧтобы указать адрес вручную, нажмите «Сервер…» вверху."
+                    : $"Подключение к {_s.ServerAddress}…\nСменить адрес — кнопка «Сервер…» вверху.") : "У этой роли нет клавиш. Их назначает технический директор на сервере.";
         }
         else
         {

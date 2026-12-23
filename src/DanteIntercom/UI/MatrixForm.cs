@@ -30,8 +30,11 @@ public sealed class MatrixForm : Form
     private readonly ListBox _groups = new() { IntegralHeight = false };
     private readonly CheckedListBox _groupTargets = new() { CheckOnClick = true, IntegralHeight = false };
     // Dante
-    private readonly CheckBox _danteOn = new() { AutoSize = true, Text = "Включить Dante-шлюз (через Dante Virtual Soundcard, ASIO)" };
+    private readonly CheckBox _danteOn = new() { AutoSize = true, Text = "Включить Dante-шлюз (через Dante Virtual Soundcard)" };
     private readonly ComboBox _asio = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
+    private readonly ComboBox _danteApi = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
+    private readonly Label _wdmFound = new() { AutoSize = true, Margin = new Padding(3, 7, 12, 3) };
+    private readonly Label _lblAsio = new() { Text = "ASIO-драйвер:", AutoSize = true, Margin = new Padding(3, 7, 3, 3) };
     private readonly CheckBox _danteOnBackup = new() { AutoSize = true, Text = "Запускать шлюз и на резервном сервере (когда он активен)" };
     private readonly DataGridView _ports = Grid(false);
     private readonly CheckedListBox _portTalk = new() { CheckOnClick = true, IntegralHeight = false };
@@ -60,7 +63,7 @@ public sealed class MatrixForm : Form
 
         AutoScaleDimensions = new SizeF(96F, 96F);
         AutoScaleMode = AutoScaleMode.Dpi;
-        Text = $"Dante Intercom — матрица {Updater.CurrentVersion}";
+        Text = $"Dante Intercom — сервер {Updater.CurrentVersion}";
         Font = new Font("Segoe UI", 9.5f);
         Size = new Size(1150, 760);
         MinimumSize = new Size(900, 600);
@@ -83,6 +86,7 @@ public sealed class MatrixForm : Form
             Dock = DockStyle.Fill, AllowUserToAddRows = false, AllowUserToDeleteRows = false, AllowUserToResizeRows = false,
             RowHeadersVisible = false, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, BackgroundColor = SystemColors.Window,
             SelectionMode = readOnly ? DataGridViewSelectionMode.FullRowSelect : DataGridViewSelectionMode.CellSelect,
+            ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize,
             ReadOnly = readOnly, MultiSelect = false, EditMode = DataGridViewEditMode.EditOnEnter,
         };
         g.DataError += (_, e) => { e.ThrowException = false; };
@@ -133,7 +137,7 @@ public sealed class MatrixForm : Form
         _updateLink.LinkColor = Color.FromArgb(120, 170, 255); _updateLink.ForeColor = Color.FromArgb(150, 154, 164);
         _updateLink.LinkClicked += (_, _) => RestartForUpdate();
         var right = new FlowLayoutPanel { Dock = DockStyle.Right, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, BackColor = Color.Transparent };
-        foreach (var (b, t) in new[] { (_btnPanel, "Открыть панель на этом ПК"), (_btnSettings, "Настройки") })
+        foreach (var (b, t) in new[] { (_btnPanel, "Открыть клиент на этом ПК"), (_btnSettings, "Настройки") })
         {
             b.Text = t; b.AutoSize = true; b.AutoSizeMode = AutoSizeMode.GrowAndShrink; b.MinimumSize = new Size(100, 32);
             b.Padding = new Padding(10, 0, 10, 0); b.Margin = new Padding(6, 0, 0, 0);
@@ -145,7 +149,7 @@ public sealed class MatrixForm : Form
         right.Controls.AddRange(new Control[] { _btnPanel, _btnSettings });
         _fwLink.AutoSize = true; _fwLink.Visible = false;
         _fwLink.LinkColor = Color.FromArgb(255, 170, 90); _fwLink.ForeColor = Color.FromArgb(255, 170, 90);
-        _fwLink.Text = "Брандмауэр Windows может блокировать панели. Разрешить подключения";
+        _fwLink.Text = "Брандмауэр Windows может блокировать клиентов. Разрешить подключения";
         _fwLink.LinkArea = new LinkArea(_fwLink.Text.IndexOf("Разрешить", StringComparison.Ordinal), "Разрешить подключения".Length);
         _fwLink.LinkClicked += async (_, _) =>
         {
@@ -214,7 +218,7 @@ public sealed class MatrixForm : Form
         page.Controls.Add(new Label
         {
             Dock = DockStyle.Top, Height = 40, ForeColor = Color.DimGray,
-            Text = "Подключённые панели. Панели находят матрицу в этой подсети сами. Выберите компьютер и нажмите «Назначить роль…», " +
+            Text = "Подключённые клиенты. Клиенты находят сервер в этой подсети сами. Выберите компьютер и нажмите «Назначить роль…», " +
                    "чтобы сменить ему роль (двойной щелчок или правая кнопка мыши — то же самое).",
         });
         return page;
@@ -222,9 +226,9 @@ public sealed class MatrixForm : Form
 
     private TabPage BuildRolesTab()
     {
-        var page = new TabPage("Роли и панели");
+        var page = new TabPage("Роли и клавиши");
         _roles.SelectedIndexChanged += (_, _) => { if (!_loading) LoadKeys(); };
-        var left = Titled("Роли (пульты операторов)", _roles,
+        var left = Titled("Роли", _roles,
             Btn("Добавить", (_, _) => AddRole()), Btn("Переименовать", (_, _) => RenameRole()), Btn("Удалить", (_, _) => DeleteRole()),
             Btn("↑", (_, _) => MoveRole(-1)), Btn("↓", (_, _) => MoveRole(1)), Btn("Копировать клавиши из…", (_, _) => CopyKeys()));
 
@@ -235,14 +239,14 @@ public sealed class MatrixForm : Form
         _keys.Columns.Add(new DataGridViewCheckBoxColumn { Name = "Listen", HeaderText = "Слушать по умолчанию (для конференций)", FillWeight = 30 });
         _keys.CurrentCellDirtyStateChanged += (_, _) => { if (_keys.IsCurrentCellDirty) _keys.CommitEdit(DataGridViewDataErrorContexts.Commit); };
         _keys.CellValueChanged += (_, e) => { if (!_loading && e.RowIndex >= 0) KeyEdited(e.RowIndex); };
-        var rightP = Titled("Клавиши панели выбранной роли", _keys,
+        var rightP = Titled("Клавиши выбранной роли", _keys,
             Btn("Добавить клавишу", (_, _) => AddKey()), Btn("Удалить клавишу", (_, _) => DeleteKey()),
             Btn("↑", (_, _) => MoveKey(-1)), Btn("↓", (_, _) => MoveKey(1)));
         rightP.Controls.Add(new Label
         {
             Dock = DockStyle.Bottom, Height = 52, ForeColor = Color.DimGray,
             Text = "Роль — прямой вызов человека (его ответ слышен всегда). Конференция — общий канал: говорить и слушать. " +
-                   "Группа — говорить сразу нескольким. Dante — внешнее устройство через шлюз. Операторы клавиши не меняют — только горячие клавиши и громкость.",
+                   "Группа — говорить сразу нескольким. Dante — внешнее устройство через шлюз. На клиенте клавиши не меняются — только горячие клавиши и громкость.",
         });
         page.Controls.Add(Split(left, rightP, 300));
         return page;
@@ -272,11 +276,22 @@ public sealed class MatrixForm : Form
         _asio.SelectedIndexChanged += (_, _) => { if (!_loading && _asio.SelectedItem is string d) { _edit.Server.AsioDriver = d; SetDirty(true); } };
         _btnRestartDante.Click += (_, _) => _server.RestartGateway();
         var asioRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
-        asioRow.Controls.Add(new Label { Text = "ASIO-драйвер:", AutoSize = true, Margin = new Padding(3, 7, 3, 3) });
+        asioRow.Controls.Add(_lblAsio);
         asioRow.Controls.Add(_asio);
+        asioRow.Controls.Add(_wdmFound);
         asioRow.Controls.Add(Btn("Обновить", (_, _) => FillAsio()));
         asioRow.Controls.Add(_btnRestartDante);
-        head.Controls.AddRange(new Control[] { _danteOn, asioRow, _danteOnBackup });
+        _danteApi.Items.AddRange(new object[] { "ASIO — до 64 каналов, меньше задержка", "WDM — каналы 1–16, устройства Windows" });
+        _danteApi.SelectedIndexChanged += (_, _) =>
+        {
+            if (!_loading) { _edit.Server.DanteApi = _danteApi.SelectedIndex == 1 ? DanteApi.Wdm : DanteApi.Asio; SetDirty(true); }
+            FillAsio();
+        };
+        var apiRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
+        apiRow.Controls.Add(new Label { Text = "Подключение к DVS:", AutoSize = true, Margin = new Padding(3, 7, 3, 3) });
+        apiRow.Controls.Add(_danteApi);
+        apiRow.Controls.Add(new Label { Text = "должно совпадать с Audio Interface в самом DVS", AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(8, 7, 3, 3) });
+        head.Controls.AddRange(new Control[] { _danteOn, apiRow, asioRow, _danteOnBackup });
 
         _ports.Columns.Add(new DataGridViewTextBoxColumn { Name = "Name", HeaderText = "Порт", FillWeight = 90, MaxInputLength = 32 });
         _ports.Columns.Add(new DataGridViewTextBoxColumn { Name = "In", HeaderText = "Вход DVS", FillWeight = 40 });
@@ -308,9 +323,9 @@ public sealed class MatrixForm : Form
         page.Controls.Add(new Label
         {
             Dock = DockStyle.Bottom, Height = 56, ForeColor = Color.DimGray, Padding = new Padding(8, 0, 8, 0),
-            Text = "Шлюз работает через Dante Virtual Soundcard на этом ПК (ASIO, 48 кГц). В Dante Controller подпишите каналы DVS на нужные устройства " +
+            Text = "Шлюз работает через Dante Virtual Soundcard на этом ПК (48 кГц). В Dante Controller подпишите каналы DVS на нужные устройства " +
                    "(например, внешний интерком, пульт, камерную связь). VOX — звук со входа пропускается в систему, только когда превышает порог. " +
-                   "Прямой вызов порта из панели работает и без VOX.",
+                   "Прямой вызов порта с клиента работает и без VOX.",
         });
         page.Controls.Add(head);
         return page;
@@ -355,9 +370,9 @@ public sealed class MatrixForm : Form
         {
             Dock = DockStyle.Top, Height = 110, ForeColor = Color.DimGray, Padding = new Padding(14, 4, 14, 4),
             Text = "Обычно нужен один сервер — «Основной», настройки по умолчанию.\n" +
-                   "Резерв (по желанию): запустите матрицу на втором ПК, выберите «Резервный» и укажите адрес основного. " +
-                   "Резервный сам забирает профиль шоу с основного, а если основной пропал на 3 секунды — принимает панели. " +
-                   "Когда основной вернётся, панели перейдут обратно.\n" +
+                   "Резерв (по желанию): запустите сервер на втором ПК, выберите «Резервный» и укажите адрес основного. " +
+                   "Резервный сам забирает профиль шоу с основного, а если основной пропал на 3 секунды — принимает клиентов. " +
+                   "Когда основной вернётся, клиенты перейдут обратно.\n" +
                    "Обновления, брандмауэр Windows и режим запуска — кнопка «Настройки» вверху окна.",
         });
         page.Controls.Add(t);
@@ -394,6 +409,7 @@ public sealed class MatrixForm : Form
 
             _danteOn.Checked = _edit.Server.DanteEnabled;
             _danteOnBackup.Checked = _edit.Server.DanteOnBackup;
+            _danteApi.SelectedIndex = _edit.Server.DanteApi == DanteApi.Wdm ? 1 : 0;
             FillAsio();
             int pi = _ports.CurrentCell?.RowIndex ?? 0;
             _ports.Rows.Clear();
@@ -420,6 +436,22 @@ public sealed class MatrixForm : Form
         bool was = _loading; _loading = true;
         try
         {
+            bool wdm = _edit.Server.DanteApi == DanteApi.Wdm;
+            _lblAsio.Visible = _asio.Visible = !wdm;
+            // при первом показе WinForms может переставить подпись после списка
+            _lblAsio.Parent?.Controls.SetChildIndex(_lblAsio, 0);
+            _asio.Parent?.Controls.SetChildIndex(_asio, 1);
+            _wdmFound.Visible = wdm;
+            if (wdm)
+            {
+                var ins = DanteWdm.Find(NAudio.CoreAudioApi.DataFlow.Capture);
+                var outs = DanteWdm.Find(NAudio.CoreAudioApi.DataFlow.Render);
+                bool ok = ins.Count > 0 || outs.Count > 0;
+                _wdmFound.Text = ok ? $"Найдены каналы DVS: входы {DanteWdm.Describe(ins)}, выходы {DanteWdm.Describe(outs)}"
+                                    : "Устройства DVS не найдены: запустите DVS в режиме WDM";
+                _wdmFound.ForeColor = ok ? Color.ForestGreen : Color.Firebrick;
+                return;
+            }
             _asio.Items.Clear();
             string[] drivers;
             try { drivers = AudioEngine.GetAsioDrivers(); } catch { drivers = Array.Empty<string>(); }
@@ -560,7 +592,7 @@ public sealed class MatrixForm : Form
     private void DeleteRole()
     {
         var r = CurRole; if (r == null) return;
-        if (MessageBox.Show(this, $"Удалить роль «{r.Name}»? Клавиши на неё пропадут у всех панелей.", "Удаление", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        if (MessageBox.Show(this, $"Удалить роль «{r.Name}»? Клавиши на неё пропадут у всех клиентов.", "Удаление", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         _edit.Roles.Remove(r);
         _edit.Normalize();
         LoadAll(); SetDirty(true);
@@ -711,7 +743,7 @@ public sealed class MatrixForm : Form
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, "Не удалось применить: " + ex.Message, "Матрица", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(this, "Не удалось применить: " + ex.Message, "Сервер", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         UpdateStatus();
     }
@@ -765,7 +797,7 @@ public sealed class MatrixForm : Form
         string role = cfg.Server.Role == ServerRole.Primary ? "основной" : (_server.Active ? "резервный — АКТИВЕН" : "резервный — в ожидании");
         string run = _server.Running ? "работает" : "остановлен";
         int online = _server.OnlineCount;
-        _lblStatus.Text = $"Шоу «{cfg.ShowName}» · матрица {run} ({role}) · панелей онлайн: {online}\n" +
+        _lblStatus.Text = $"Шоу «{cfg.ShowName}» · сервер {run} ({role}) · клиентов онлайн: {online}\n" +
                           $"Адреса этого ПК: {Net.LocalAddresses()} · порт {cfg.Server.Port}";
         _lblDante.Text = "Dante-шлюз: " + _server.DanteStatus + (string.IsNullOrEmpty(_server.ActiveServerHint) ? "" : $" · активный сервер: {_server.ActiveServerHint}");
     }
@@ -870,7 +902,7 @@ public sealed class MatrixForm : Form
     private void OpenPanel()
     {
         try { Process.Start(new ProcessStartInfo(Updater.ExePath, "--panel") { UseShellExecute = false }); }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Панель", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Клиент", MessageBoxButtons.OK, MessageBoxIcon.Error); }
     }
 
     private async Task OpenSettings()
@@ -887,7 +919,7 @@ public sealed class MatrixForm : Form
         var ok = await Task.Run(MatrixSettingsForm.FirewallRuleExists);
         if (IsDisposed) return;
         _fwLink.Visible = ok == false;
-        if (ok == false) UiLog("Нет правила брандмауэра Windows «Dante Intercom»: панели с других ПК могут не подключиться (Настройки → Брандмауэр).");
+        if (ok == false) UiLog("Нет правила брандмауэра Windows «Dante Intercom»: клиенты с других ПК могут не подключиться (Настройки → Брандмауэр).");
     }
 
     private async Task<string> CheckUpdates(bool interactive)
@@ -899,10 +931,10 @@ public sealed class MatrixForm : Form
             if (v == null) return $"Установлена последняя версия ({Updater.CurrentVersion}).";
             {
                 _pendingUpdate = v;
-                var text = $"Загружено обновление {v}. Установить и перезапустить матрицу (связь прервётся на несколько секунд)";
+                var text = $"Загружено обновление {v}. Установить и перезапустить сервер (связь прервётся на несколько секунд)";
                 _updateLink.Text = text;
-                _updateLink.LinkArea = new LinkArea(text.IndexOf("Установить", StringComparison.Ordinal), "Установить и перезапустить матрицу".Length);
-                return $"Загружена версия {v}. Нажмите ссылку «Установить и перезапустить матрицу» вверху окна.";
+                _updateLink.LinkArea = new LinkArea(text.IndexOf("Установить", StringComparison.Ordinal), "Установить и перезапустить сервер".Length);
+                return $"Загружена версия {v}. Нажмите ссылку «Установить и перезапустить сервер» вверху окна.";
             }
         }
         catch (Exception ex) { UiLog("Обновления: " + ex.Message); return "Ошибка проверки: " + ex.Message; }
@@ -911,7 +943,7 @@ public sealed class MatrixForm : Form
     private void RestartForUpdate()
     {
         if (_pendingUpdate == null) return;
-        if (MessageBox.Show(this, $"Установить версию {_pendingUpdate} и перезапустить матрицу?\nВсе панели потеряют связь на несколько секунд и переподключатся сами.",
+        if (MessageBox.Show(this, $"Установить версию {_pendingUpdate} и перезапустить сервер?\nВсе клиенты потеряют связь на несколько секунд и переподключатся сами.",
                 "Обновление", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         _server.Stop();
         if (!Updater.TryApplyPending(out var err))
@@ -945,9 +977,9 @@ public sealed class MatrixForm : Form
         try { _server.Start(); }
         catch (Exception ex)
         {
-            UiLog("Не удалось запустить матрицу: " + ex.Message);
-            MessageBox.Show(this, "Не удалось запустить матрицу: " + ex.Message + "\nВозможно, порт занят другой программой — смените его на вкладке «Сервер».",
-                "Матрица", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            UiLog("Не удалось запустить сервер: " + ex.Message);
+            MessageBox.Show(this, "Не удалось запустить сервер: " + ex.Message + "\nВозможно, порт занят другой программой — смените его на вкладке «Сервер».",
+                "Сервер", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         UpdateStatus();
     }
@@ -970,7 +1002,7 @@ public sealed class MatrixForm : Form
         if (!_closingForUpdate && e.CloseReason == CloseReason.UserClosing)
         {
             string q = _dirty ? "Есть неприменённые изменения — они будут потеряны.\n" : "";
-            if (MessageBox.Show(this, q + "Закрыть матрицу? Все панели потеряют связь.", "Матрица",
+            if (MessageBox.Show(this, q + "Закрыть сервер? Все клиенты потеряют связь.", "Сервер",
                     MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) { e.Cancel = true; return; }
         }
         _timer.Stop(); _updateTimer.Stop();

@@ -11,19 +11,23 @@ internal static class Program
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
 
+        // --matrix и --panel — прежние имена ключей, старые ярлыки продолжают работать
+        bool wantServer = args.Contains("--server") || args.Contains("--matrix");
+        bool wantClient = !wantServer && (args.Contains("--client") || args.Contains("--panel"));
+
         bool afterUpdate = args.Contains("--updated");
         if (afterUpdate) Updater.CleanupAfterUpdate();
 
         // Обновление, скачанное в прошлый раз, ставим при запуске — до того как открыт звук.
         if (!afterUpdate && Updater.TryApplyPending(out _))
         {
-            var pass = args.Contains("--matrix") ? "--matrix" : args.Contains("--panel") ? "--panel" : "";
+            var pass = wantServer ? "--server" : wantClient ? "--client" : "";
             Updater.Restart(("--updated " + pass).Trim());
             return;
         }
 
         var settings = AppSettings.Load();
-        string mode = args.Contains("--matrix") ? "matrix" : args.Contains("--panel") ? "panel" : settings.Mode;
+        string mode = wantServer ? "matrix" : wantClient ? "panel" : settings.Mode;
         if (mode != "panel" && mode != "matrix")
         {
             mode = ModeChooser.Ask();
@@ -36,7 +40,7 @@ internal static class Program
         using var mutex = new Mutex(true, mode == "matrix" ? @"Local\DanteIntercom.Matrix" : @"Local\DanteIntercom.Panel", out bool created);
         if (!created && !mutex.WaitOne(afterUpdate ? 8000 : 0))
         {
-            MessageBox.Show(mode == "matrix" ? "Матрица уже запущена на этом компьютере." : "Панель уже запущена на этом компьютере.",
+            MessageBox.Show(mode == "matrix" ? "Сервер уже запущен на этом компьютере." : "Клиент уже запущен на этом компьютере.",
                 "Dante Intercom", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
@@ -61,11 +65,11 @@ public static class ModeChooser
         };
         string result = null;
         var lbl = new Label { Text = current == null ? "Что запускаем на этом компьютере?" :
-            $"Сейчас: {(current == "matrix" ? "матрица" : "панель")}. Что запускать на этом компьютере?", Left = 20, Top = 16, Width = 480, Height = 24, Font = new Font("Segoe UI Semibold", 11f) };
+            $"Сейчас: {(current == "matrix" ? "сервер" : "клиент")}. Что запускать на этом компьютере?", Left = 20, Top = 16, Width = 480, Height = 24, Font = new Font("Segoe UI Semibold", 11f) };
         var panel = new Button { Left = 20, Top = 52, Width = 480, Height = 70, TextAlign = ContentAlignment.MiddleLeft,
-            Text = "  Панель оператора\n  Микрофон и наушники, клавиши разговора. Для всех рабочих мест." };
+            Text = "  Клиент\n  Микрофон и наушники, клавиши разговора. Для всех рабочих мест." };
         var matrix = new Button { Left = 20, Top = 132, Width = 480, Height = 70, TextAlign = ContentAlignment.MiddleLeft,
-            Text = "  Матрица (сервер)\n  Один ПК на всю систему: роли, конференции, Dante-шлюз. Для техдиректора." };
+            Text = "  Сервер\n  Один ПК на всю систему: роли, конференции, Dante-шлюз. Для техдиректора." };
         panel.Click += (_, _) => { result = "panel"; f.Close(); };
         matrix.Click += (_, _) => { result = "matrix"; f.Close(); };
         var hint = new Label { Left = 20, Top = 212, Width = 480, Height = 40, ForeColor = Color.DimGray,
@@ -75,7 +79,7 @@ public static class ModeChooser
         return result;
     }
 
-    public static string Label(string mode) => mode == "matrix" ? "Матрица (сервер)" : "Панель оператора";
+    public static string Label(string mode) => mode == "matrix" ? "Сервер" : "Клиент";
 
     /// <summary>
     /// Кнопка «Сменить режим запуска»: сохраняет выбор и спрашивает про перезапуск.
@@ -97,7 +101,7 @@ public static class ModeChooser
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
             return null;
         }
-        string warn = current == "matrix" ? "\nМатрица остановится — все панели потеряют связь." : "";
+        string warn = current == "matrix" ? "\nСервер остановится — все клиенты потеряют связь." : "";
         var r = MessageBox.Show(owner, $"Теперь программа будет запускаться как «{Label(mode)}».\nПерезапустить её сейчас?{warn}",
             "Режим запуска", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
         return r == DialogResult.Yes ? mode : null;
